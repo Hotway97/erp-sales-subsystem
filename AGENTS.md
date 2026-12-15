@@ -11,10 +11,13 @@
 
 ## Источники истины (читать по необходимости, не весь репозиторий)
 
+Карта контекста и маршрутизация «задача → файл» — в [`docs/README.md`](docs/README.md). Перед задачей читай только нужный файл.
+
 - Задание и расчёт: `docs/Задание 1 ERP 2026-2027.docx`, `docs/Алексеев_КР_вариант_1_итог.xlsx`.
 - Разбор варианта: `docs/analysis/variant-1.md`.
+- Бизнес-процесс и диаграммы: `docs/analysis/business-process.md` (+ `docs/Алексеев_Диаграммы КР (1).drawio`).
 - Роли и доступ: `docs/analysis/users-and-roles.md`.
-- Модель данных: `docs/analysis/domain-model.md`.
+- Модель данных и ER: `docs/analysis/domain-model.md`.
 - Учёт и отчётность: `docs/analysis/accounting.md`.
 - Проектное решение: `docs/design/solution.md`.
 - План и критерии приёмки: `docs/plan.md`.

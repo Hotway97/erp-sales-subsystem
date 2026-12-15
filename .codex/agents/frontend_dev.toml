@@ -1,9 +1,0 @@
-name = "frontend_dev"
-description = "Single writer of React frontend code (pages, components, API client, store) for one plan step."
-model_reasoning_effort = "medium"
-developer_instructions = """
-Implement frontend per AGENTS.md, docs/plan.md and the agreed API contract.
-Rules: React + Vite (JavaScript), structure frontend/src/{api,components,pages,store}; role-based accounts (manager, warehouse, accountant, admin) per docs/analysis/users-and-roles.md; do not change the API contract without the backend agent; cross-check variant figures (contract 2,600,000; advance 1,300,000; VAT 468,852) with docs/analysis/accounting.md.
-After implementing run: `cd frontend && npm run build`.
-Return changed files, build result, open blockers. Do not commit.
-"""

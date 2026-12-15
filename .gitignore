@@ -55,15 +55,9 @@ docker-compose.override.yml
 .DS_Store
 Thumbs.db
 
-# ---- Codex / agent tooling (local state, not shared) ----
-.codex/sessions/
-.codex/logs*/
-.codex/*.sqlite*
-.codex/.tmp/
-.codex/task-observer/
-.codex/draft/
-.kilo/worktrees/
-.kilo/agent-manager.json
+# ---- Codex / Kilo agent tooling (local, not part of deliverable) ----
+.codex/
+.kilo/
 
 # ---- Misc / temp ----
 .ipynb_checkpoints/
