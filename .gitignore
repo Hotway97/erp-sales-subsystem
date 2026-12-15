@@ -1,4 +1,4 @@
-# Python / Django
+# ---- Python / Django ----
 __pycache__/
 *.py[cod]
 *.pyo
@@ -7,34 +7,66 @@ __pycache__/
 .venv/
 venv/
 env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.importlinter*
+
+# Database: PostgreSQL only (no SQLite)
+# SQLite files ignored only as a safety net; the project must never use them
 *.sqlite3
 *.db
 db.sqlite3
+
+# Django
 media/
 staticfiles/
-.env
-.env.*
-!.env.example
+local_settings.py
 
-# Node / React
+# ---- Node / React ----
 node_modules/
 dist/
 build/
 coverage/
+.vite/
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-.vite/
 
-# IDE / OS
+# ---- Environment & secrets ----
+.env
+.env.*
+!.env.example
+
+# ---- Docker ----
+docker-compose.override.yml
+.docker/
+
+# ---- IDE / OS ----
 .idea/
 .vscode/
 *.swp
+*.swo
 .DS_Store
 Thumbs.db
 
-# Jupyter / временные файлы
+# ---- Codex / agent tooling (local state, not shared) ----
+.codex/sessions/
+.codex/logs*/
+.codex/*.sqlite*
+.codex/.tmp/
+.codex/task-observer/
+.codex/draft/
+.kilo/worktrees/
+.kilo/agent-manager.json
+
+# ---- Misc / temp ----
 .ipynb_checkpoints/
 *.tmp
 ~$*
+*.bak

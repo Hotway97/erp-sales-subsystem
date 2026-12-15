@@ -1,48 +1,120 @@
-# Предварительная модель данных (ER-модель)
+# Модель данных (ER-диаграмма)
 
-Модель уточняется по ER-диаграмме из файла `docs/Алексеев_КР_вариант_1_итог.xlsx` (лист «ER диаграмма»).
-Полная ER-диаграмма размещается в каталоге [`diagrams/er/`](../../diagrams/er/).
+Источник: `docs/Алексеев_Диаграммы КР (1).drawio` (страница «ER-диаграмма») и `docs/Алексеев_КР_вариант_1_итог.xlsx` (лист «ER диаграмма»).
+Изображение выгружено в [`diagrams/er/er-diagram.png`](../../diagrams/er/er-diagram.png).
 
-## Основные сущности
-
-### Пользователи и доступ
-- **User** — пользователь системы (логин, ФИО, роль, активность).
-- **Role** — роль пользователя: менеджер отдела продаж, кладовщик, бухгалтер, администратор.
-- **Permission** — право доступа к операции/объекту.
+## Сущности и атрибуты
 
 ### Справочники
-- **Counterparty / Customer** — клиент (контрагент): наименование, ИНН, реквизиты.
-- **Product** — готовая продукция: наименование, себестоимость единицы, единица измерения, ставка НДС.
-- **Warehouse** — склад готовой продукции.
-- **Account** — счёт плана счетов: номер, наименование, вид счёта (активный/пассивный/активно-пассивный), аналитика.
-- **Organization** — предприятие (реквизиты для отчётности).
+
+**customers — Клиент**
+- `client_id` PK
+- `name`
+- `inn`
+
+**products — Продукция**
+- `product_id` PK
+- `name`
+- `unit`
+
+**warehouses — Склад**
+- `warehouse_id` PK
+- `name`
+
+**accounts — Счёт учёта**
+- `account_id` PK
+- `code`
+- `name`
 
 ### Документы продажи
-- **SalesOrder** — заказ продаж: номер, дата, клиент, менеджер, статус, сумма, доля предоплаты, условие доставки (самовывоз).
-- **SalesOrderItem** — строка заказа: продукция, количество, цена, себестоимость, резерв.
-- **Contract** — договор: номер, дата, сумма, клиент, статус подписания.
-- **Invoice** — счёт на оплату: номер, дата, сумма, назначение (предоплата/постоплата).
-- **Shipment** — отгрузка: номер, дата, заказ, склад, пакет товаросопроводительных документов, статус.
-- **ShipmentItem** — строка отгрузки: продукция, количество, себестоимость.
-- **StockBalance / StockReserve / StockMovement** — остатки, резервы и движения ГП на складе.
 
-### Денежные средства и учёт
-- **BankStatement / Payment** — банковская выписка и платёж: дата, сумма, клиент, назначение (аванс/окончательная оплата), документ-основание.
-- **AccountingEntry** — бухгалтерская проводка: дата, документ-основание, дебетовый счёт, кредитовый счёт, сумма, аналитика (клиент), комментарий.
-- **AccountingEntryLine** — при необходимости детализация проводки (аналитика, субконто).
-- **OpeningBalance** — начальные остатки по счетам на 01.01.2027.
-- **ReportSnapshot** — сохранённые отчёты (ОСВ, баланс, ОФР) на дату.
+**sales_orders — Заказ продаж**
+- `order_id` PK
+- `client_id` FK
+- `number`, `order_date`, `delivery_method`, `status`, `total_amount`
 
-## Связи (укрупнённо)
+**order_items — Строка заказа**
+- `order_line_id` PK
+- `order_id` FK, `product_id` FK
+- `quantity`, `sale_price` (NULL)
 
-- `Customer 1 — N SalesOrder`
-- `SalesOrder 1 — N SalesOrderItem`, `Product 1 — N SalesOrderItem`
-- `SalesOrder 1 — 0..1 Contract`, `SalesOrder 1 — N Invoice`, `SalesOrder 1 — 1..N Shipment`
-- `Shipment 1 — N ShipmentItem`, `Product 1 — N ShipmentItem`, `Warehouse 1 — N Shipment`
-- `SalesOrder 1 — N Payment`
-- `SalesOrder / Shipment / Payment 1 — N AccountingEntry`
-- `Account 1 — N AccountingEntry (debit_account)`, `Account 1 — N AccountingEntry (credit_account)`
-- `Role N — N Permission`, `User N — 1 Role`
+**contracts — Договор**
+- `contract_id` PK
+- `order_id` FK
+- `number`, `contract_date`, `amount`
+
+**invoices — Счёт на оплату**
+- `invoice_id` PK
+- `contract_id` FK
+- `number`, `amount`, `prepayment_percent`
+
+### Склад и отгрузка
+
+**stock_balances — Остаток продукции**
+- `stock_id` PK
+- `product_id` FK, `warehouse_id` FK
+- `quantity`, `unit_cost`
+
+**reservations — Резерв продукции**
+- `reservation_id` PK
+- `order_line_id` FK
+- `quantity`, `status`
+
+**shipments — Отгрузка заказа**
+- `shipment_id` PK
+- `order_id` FK UNIQUE
+- `shipment_date`, `status`
+
+**shipment_documents — Документ отгрузки**
+- `document_id` PK
+- `shipment_id` FK
+- `document_type`, `document_number`
+
+### Деньги и учёт
+
+**payments — Поступление денег**
+- `payment_id` PK
+- `order_id` FK, `statement_id` FK
+- `amount`, `payment_type`
+
+**bank_statements — Банковская выписка**
+- `statement_id` PK
+- `number`, `statement_date`
+
+**journal_entries — Бухгалтерская проводка**
+- `entry_id` PK
+- `order_id` FK, `debit_account_id` FK, `credit_account_id` FK
+- `amount`, `entry_date`
+
+## Связи
+
+| Связь | Кардинальность |
+|---|---|
+| sales_orders → customers | N : 1 |
+| sales_orders → contracts | 1 : N |
+| sales_orders → order_items | 1 : N |
+| sales_orders → shipments | 1 : 0..1 |
+| sales_orders → payments | 1 : N |
+| sales_orders → journal_entries | 1 : N |
+| contracts → invoices | 1 : N |
+| order_items → products | N : 1 |
+| order_items → reservations | 1 : N |
+| products → stock_balances | 1 : N |
+| stock_balances → warehouses | N : 1 |
+| shipments → shipment_documents | 1 : N |
+| payments → bank_statements | N : 1 |
+| journal_entries → accounts (дебет) | N : 1 |
+| journal_entries → accounts (кредит) | N : 1 |
+
+## Расширение для реализации ERP (дополнительно к ER)
+
+ER-диаграмма покрывает ядро процесса продаж. Для реализации по плану `docs/plan.md` добавляются сущности авторизации и отчётности:
+
+- **users / roles** — пользователи и роли (менеджер, кладовщик, бухгалтер, администратор) и права доступа.
+- **opening_balances** — начальные остатки 01.01.2027 по счетам.
+- **report_snapshot** — при необходимости сохранённые ОСВ/баланс/ОФР на дату.
+
+Эти сущности не дублируют ER-диаграмму, а дополняют её до полной системы.
 
 ## Начальные остатки (01.01.2027)
 

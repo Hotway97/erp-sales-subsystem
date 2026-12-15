@@ -45,9 +45,15 @@
 │   └── screenshots/
 ├── docs/
 │   ├── analysis/            # разбор варианта, роли, модель данных, учёт
+│   ├── design/              # проектное решение
 │   ├── report/              # пояснительная записка
+│   ├── plan.md              # план работ и критерии приёмки
 │   └── ...                  # исходные материалы задания
-└── scripts/                 # вспомогательные скрипты импорта и расчётов
+├── scripts/                 # вспомогательные скрипты импорта и расчётов
+├── .kilo/                   # агенты и команды Kilo
+│   ├── agent/               # проектные subagent-ы
+│   └── command/             # slash-команды (/plan, /implement, ...)
+└── .codex/                  # конфигурация и агенты Codex
 ```
 
 ## Этапы работ (по практическим занятиям)
@@ -63,6 +69,18 @@
 
 ## Технологический стек
 
-- Backend: Python, Django 5.x (по методическим указаниям).
-- Frontend: JavaScript, React.
-- БД: SQLite для разработки, PostgreSQL для развёртывания (целевая конфигурация).
+- Backend: Python, Django 5.1.x, Django REST Framework.
+- Frontend: JavaScript, React + Vite.
+- БД: **только PostgreSQL** (SQLite не используется).
+
+## Проектная документация
+
+- [Проектное решение](docs/design/solution.md) — архитектура, стек, модель данных, API, учёт.
+- [План работ и критерии приёмки](docs/plan.md) — шаги 0–8 с проверяемыми критериями.
+
+## Агенты и инструменты
+
+- `.kilo/agent/` — проектные агенты Kilo (`architect`, `project_mapper`, `backend_dev`, `frontend_dev`, `accounting_domain`, `reviewer`).
+- `.kilo/command/` — команды: `/plan`, `/architecture`, `/implement`, `/review`, `/test`, `/accounting`, `/db`.
+- `.codex/` — конфигурация и агенты Codex (multi-agent + hooks + Serena MCP).
+- Инструкции проекта — в [`AGENTS.md`](AGENTS.md).

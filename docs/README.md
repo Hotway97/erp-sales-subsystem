@@ -14,9 +14,15 @@
 ## Аналитика
 
 - [`analysis/variant-1.md`](analysis/variant-1.md) — постановка задачи и разбор варианта 1.
+- [`analysis/business-process.md`](analysis/business-process.md) — диаграмма деятельности и последовательности.
 - [`analysis/users-and-roles.md`](analysis/users-and-roles.md) — роли и пользователи ERP-системы.
-- [`analysis/domain-model.md`](analysis/domain-model.md) — предварительная модель данных.
+- [`analysis/domain-model.md`](analysis/domain-model.md) — модель данных и ER-диаграмма.
 - [`analysis/accounting.md`](analysis/accounting.md) — проводки, ОСВ, баланс и ОФР.
+
+## Проектирование
+
+- [`design/solution.md`](design/solution.md) — проектное решение (архитектура, стек, модель данных, API, учёт).
+- [`plan.md`](plan.md) — план работ и критерии приёмки по шагам.
 
 ## Пояснительная записка
 
