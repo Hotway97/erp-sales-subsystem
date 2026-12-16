@@ -141,7 +141,7 @@ python backend/manage.py runserver 127.0.0.1:8000
 | [Бухгалтерия](backend/apps/accounting/) | Начальные сальдо, платежи, двойная запись и формирование отчётов по периоду |
 | [PostgreSQL 16](compose.yaml) | Хранение данных, ограничения целостности и блокировки строк при одновременных операциях |
 
-[Диаграмма деятельности](diagrams/business-process/activity.png) · [Последовательность UML](diagrams/sequence/process.png) · [ER-диаграмма](diagrams/er/model.png) · [Роли](#кабинеты-и-доступ) · [Архитектура и API](backend/README.md)
+[Диаграмма деятельности](diagrams/business-process/activity.png) · [Последовательность UML](diagrams/sequence/process.png) · [ER-модель продаж](diagrams/er/model.png) · [ER-модель учёта](diagrams/er/accounting.png) · [Исходники draw.io](diagrams/README.md) · [Роли](#кабинеты-и-доступ) · [Архитектура и API](backend/README.md)
 
 ## Проверка реализации
 
