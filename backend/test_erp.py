@@ -349,3 +349,46 @@ def test_auth_roles_token_change():
     client.credentials(HTTP_AUTHORIZATION="Token " + data["token"])
     api(ADMIN, f"users/{data['id']}/", {"role": CLERK}, method="patch")
     assert client.get("/api/auth/me/").status_code == 401
+
+
+def test_demo_sale_repeat():
+    """Два запуска оставляют один заказ, две оплаты и шесть проводок."""
+    call_command("seed_demo_sale")
+    call_command("seed_demo_sale")
+    (order,) = api(DIRECTOR, "sales-orders/")
+    assert order["stage"] == "settled"
+    assert order["paid"] == 2_600_000
+    assert len(order["payments"]) == 2
+    assert len(api(DIRECTOR, "accounting/entries/")) == 6
+    assert StockMovement.objects.count() == 2
+    assert api(DIRECTOR, "reports/balance/")["1600"] == 146_344_880
+    assert api(DIRECTOR, "reports/p-and-l/")["2400"] == 731_148
+
+
+def test_demo_sale_preserves_existing_work():
+    """Загрузка не продолжает начатую пользователем сделку."""
+    create()
+    orders = api(MANAGER, "sales-orders/")
+    call_command("seed_demo_sale")
+    assert api(MANAGER, "sales-orders/") == orders
+    assert api(BOOK, "accounting/entries/") == []
+
+
+def test_demo_sale_rollback():
+    """Дефицит продукции отменяет создание заказа и связанных документов."""
+    from django.core.management.base import CommandError
+
+    StockBalance.objects.filter(product__code="ГП2").update(quantity=1)
+    with pytest.raises(CommandError, match="Не хватает"):
+        call_command("seed_demo_sale")
+    assert not api(MANAGER, "sales-orders/")
+    assert not api(BOOK, "bank-statements/")
+
+
+def test_demo_sale_preserves_statement():
+    """Одна введённая выписка исключает автоматическое проведение продажи."""
+    statement = api(BOOK, "bank-statements/", {"number": "БВ-01", "date": DAY}, 201)
+    call_command("seed_demo_sale")
+    assert api(BOOK, "bank-statements/") == [statement]
+    assert not api(BOOK, "sales-orders/")
+    assert not api(BOOK, "accounting/entries/")
