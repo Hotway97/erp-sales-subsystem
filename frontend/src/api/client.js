@@ -3,9 +3,9 @@ function describe(error) {
   if (typeof error !== "object" || !error) return String(error);
   return Object.entries(error)
     .map(
-      ([field, msg]) =>
+      ([field, message]) =>
         (field === "detail" || Array.isArray(error) ? "" : field + " · ") +
-        describe(msg),
+        describe(message),
     )
     .join(" · ");
 }

@@ -18,16 +18,16 @@ class Command(BaseCommand):
         warehouse, _ = Warehouse.objects.get_or_create(
             code="ГП", defaults={"name": "Склад готовой продукции"}
         )
-        for i, (qty, cost) in enumerate(
+        for number, (quantity, cost) in enumerate(
             [(5, 500000), (6, 450000), (20, 360000), (30, 320000)], 1
         ):
             product, _ = Product.objects.get_or_create(
-                code=f"ГП{i}", defaults={"name": f"Готовая продукция {i}"}
+                code=f"ГП{number}", defaults={"name": f"Готовая продукция {number}"}
             )
             StockBalance.objects.get_or_create(
                 product=product,
                 warehouse=warehouse,
-                defaults={"quantity": qty, "cost": cost},
+                defaults={"quantity": quantity, "cost": cost},
             )
         with (Path(__file__).resolve().parents[2] / "opening.csv").open(
             encoding="utf-8"

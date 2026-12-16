@@ -7,16 +7,16 @@ export function Table({ cols, rows }) {
       <table>
         <thead>
           <tr>
-            {cols.map((c) => (
-              <th key={c}>{c}</th>
+            {cols.map((column) => (
+              <th key={column}>{column}</th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((v, j) => (
-                <td key={j}>{v}</td>
+          {rows.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {row.map((value, columnIndex) => (
+                <td key={columnIndex}>{value}</td>
               ))}
             </tr>
           ))}

@@ -7,7 +7,7 @@ from django.db import DatabaseError, connection
 from django.http import JsonResponse
 from django.urls import include, path
 
-from . import workflow as flow
+from . import workflow
 
 
 def health(request):
@@ -27,14 +27,14 @@ routes = [
     path("auth/me/", auth.me),
     path("users/", auth.users),
     path("users/<int:pk>/", auth.users),
-    path("stock-balances/", flow.stock),
-    path("sales-orders/", flow.orders),
-    path("sales-orders/<int:pk>/", flow.orders),
-    path("sales-orders/<int:pk>/items/", flow.orders),
-    path("shipments/", flow.shipments),
-    path("payments/", flow.payments),
-    path("payments/<int:pk>/post/", flow.payments),
-    path("bank-statements/", flow.statements),
+    path("stock-balances/", workflow.stock),
+    path("sales-orders/", workflow.orders),
+    path("sales-orders/<int:pk>/", workflow.orders),
+    path("sales-orders/<int:pk>/items/", workflow.orders),
+    path("shipments/", workflow.shipments),
+    path("payments/", workflow.payments),
+    path("payments/<int:pk>/post/", workflow.payments),
+    path("bank-statements/", workflow.statements),
     path("accounting/entries/", report, {"kind": "entries"}),
     *[
         path(f"reports/{kind}/", report, {"kind": kind})
@@ -46,11 +46,11 @@ routes = [
         for suffix in ("", "<int:pk>/")
     ],
     *[
-        path(f"sales-orders/<int:pk>/{action}/", flow.command, {"action": action})
-        for action in flow.COMMANDS
+        path(f"sales-orders/<int:pk>/{action}/", workflow.command, {"action": action})
+        for action in workflow.COMMANDS
     ],
     *[
-        path(f"shipments/<int:pk>/{action}/", flow.shipments, {"action": action})
+        path(f"shipments/<int:pk>/{action}/", workflow.shipments, {"action": action})
         for action in ("documents", "post")
     ],
 ]

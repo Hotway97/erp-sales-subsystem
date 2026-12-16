@@ -45,8 +45,10 @@ def test_browser_demo(live_server, monkeypatch):
                 sleep(0.25)
         else:
             pytest.fail("Нет ответа от API")
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL", "chrome"))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                channel=os.getenv("BROWSER_CHANNEL", "chrome")
+            )
             try:
                 scenario(
                     browser.new_page(

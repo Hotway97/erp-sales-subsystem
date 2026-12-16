@@ -3,12 +3,18 @@
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from apps.sales.services import active, advance, approve, check
-from apps.warehouse.services import check_package
+from apps.sales.services import (
+    approve_shipment,
+    get_active_reservations,
+    require_condition,
+    set_order_stage,
+)
+from apps.warehouse.services import check_shipment_documents
 
 from .models import AccountingEntry, Payment, SalesRecognition, Settlement
 
-PAIRS = {
+VARIANT_VAT = 468_852
+POSTING_ACCOUNTS = {
     1: ("51", "62.1"),
     2: ("62.2", "90.1"),
     3: ("90.2", "43"),
@@ -18,9 +24,9 @@ PAIRS = {
 }
 
 
-def entry(order, day, step, amount, **source):
+def create_entry(order, day, step, amount, **source):
     """Записать одну пару счетов со ссылкой на документ."""
-    debit, credit = PAIRS[step]
+    debit, credit = POSTING_ACCOUNTS[step]
     AccountingEntry.objects.create(
         order=order,
         date=day,
@@ -34,19 +40,24 @@ def entry(order, day, step, amount, **source):
 
 def validate_payment(order, kind, amount):
     """Сопоставить этап и сумму со счётом либо остатком по договору."""
-    check(order.stage == ("reserved" if kind == "advance" else "recognized"))
-    invoice = order.contract.invoice.amount
     if kind == "advance":
-        active(order)
-    if amount != (invoice if kind == "advance" else order.amount - invoice):
+        require_condition(order.stage == "reserved")
+        get_active_reservations(order)
+        expected_amount = order.contract.invoice.amount
+    else:
+        require_condition(order.stage == "recognized")
+        expected_amount = order.amount - order.contract.invoice.amount
+    if amount != expected_amount:
         raise ValidationError("Сумма расходится с условиями договора")
 
 
 def save_payment(order, day, user, statement, kind, amount):
     """Сохранить выписку в платеже без изменения оборотов."""
     validate_payment(order, kind, amount)
-    check(statement.date <= day, "Выписка датирована позже платежа")
-    check(not order.payments.filter(kind=kind, posted_at__isnull=False).exists())
+    require_condition(statement.date <= day, "Выписка датирована позже платежа")
+    require_condition(
+        not order.payments.filter(kind=kind, posted_at__isnull=False).exists()
+    )
     payment, _ = Payment.objects.update_or_create(
         order=order,
         kind=kind,
@@ -62,19 +73,21 @@ def save_payment(order, day, user, statement, kind, amount):
 
 def post_payment(order, payment, user):
     """Перепроверить черновик и отразить поступление на расчётный счёт."""
-    check(payment.order_id == order.pk and not payment.posted_at)
+    require_condition(payment.order_id == order.pk and not payment.posted_at)
     validate_payment(order, payment.kind, payment.amount)
     payment.posted_by = user
     payment.posted_at = timezone.now()
     payment.save()
-    first = payment.kind == "advance"
-    entry(order, payment.date, 1 if first else 5, payment.amount, payment=payment)
-    advance(order, "advanced" if first else "paid", payment.date)
+    is_advance = payment.kind == "advance"
+    create_entry(
+        order, payment.date, 1 if is_advance else 5, payment.amount, payment=payment
+    )
+    set_order_stage(order, "advanced" if is_advance else "paid", payment.date)
 
 
-def authorize(order, day, user):
+def authorize_shipment(order, day, user):
     """Проверить проведённый аванс перед выдачей разрешения."""
-    check(
+    require_condition(
         order.contract_id
         and order.payments.filter(
             kind="advance",
@@ -83,31 +96,31 @@ def authorize(order, day, user):
         ).exists(),
         "Не проведён аванс",
     )
-    approve(order, day, user)
+    approve_shipment(order, day, user)
 
 
-def recognize(order, day, user):
+def recognize_sale(order, day, user):
     """Одновременно признать выручку, фактическую себестоимость и НДС варианта."""
-    check(
+    require_condition(
         order.stage == "shipped"
         and order.contract.signed_on
         and order.shipment.posted_on
     )
     shipment = order.shipment
-    check_package(shipment)
-    doc = SalesRecognition.objects.create(shipment=shipment, date=day, author=user)
-    cost = sum(i.quantity * i.cost for i in shipment.items.all())
-    for step, amount in [(2, order.contract.amount), (3, cost), (4, 468852)]:
-        entry(order, day, step, amount, recognition=doc)
-    advance(order, "recognized", day)
+    check_shipment_documents(shipment)
+    document = SalesRecognition.objects.create(shipment=shipment, date=day, author=user)
+    cost = sum(item.quantity * item.cost for item in shipment.items.all())
+    for step, amount in [(2, order.contract.amount), (3, cost), (4, VARIANT_VAT)]:
+        create_entry(order, day, step, amount, recognition=document)
+    set_order_stage(order, "recognized", day)
 
 
-def settle(order, day, user):
+def record_settlement(order, day, user):
     """Выполнить № 6 на полную сумму договора без нового поступления денег."""
-    check(order.stage == "paid")
+    require_condition(order.stage == "paid")
     payment = order.payments.get(kind="final", posted_at__isnull=False)
-    doc = Settlement.objects.create(
+    document = Settlement.objects.create(
         payment=payment, recognition=order.shipment.recognition, date=day, author=user
     )
-    entry(order, day, 6, order.amount, settlement=doc)
-    advance(order, "settled", day)
+    create_entry(order, day, 6, order.amount, settlement=document)
+    set_order_stage(order, "settled", day)

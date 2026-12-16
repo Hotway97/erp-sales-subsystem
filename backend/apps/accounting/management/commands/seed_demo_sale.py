@@ -4,7 +4,7 @@ from datetime import date
 
 from apps.accounting import services as accounting
 from apps.accounting.models import BankStatement
-from apps.accounts.access import BOOK, CLERK, MANAGER
+from apps.accounts.access import ACCOUNTANT, SALES_MANAGER, WAREHOUSE_CLERK
 from apps.catalog.models import Customer, Product, Warehouse
 from apps.sales import services as sales
 from apps.sales.models import OrderItem, SalesOrder
@@ -33,9 +33,9 @@ def pay(order, accountant, number, kind):
 
 def complete_sale():
     """Выполнить те же переходы, что и при работе через кабинеты."""
-    manager = employee(MANAGER)
-    accountant = employee(BOOK)
-    clerk = employee(CLERK)
+    manager = employee(SALES_MANAGER)
+    accountant = employee(ACCOUNTANT)
+    clerk = employee(WAREHOUSE_CLERK)
     order = SalesOrder.objects.create(
         customer=Customer.objects.get(code="001"),
         warehouse=Warehouse.objects.get(code="ГП"),
@@ -47,17 +47,17 @@ def complete_sale():
         OrderItem.objects.create(
             order=order, product=Product.objects.get(code=code), quantity=quantity
         )
-    sales.issue(order, DAY, manager)
-    sales.reserve(order, DAY, manager)
+    sales.issue_documents(order, DAY, manager)
+    sales.reserve_stock(order, DAY, manager)
     pay(order, accountant, "БВ-01", "advance")
-    sales.sign(order, DAY, manager)
-    accounting.authorize(order, DAY, accountant)
-    warehouse.prepare(order, DAY, clerk)
-    warehouse.documents(order, DAY, clerk)
-    warehouse.ship(order, DAY, clerk)
-    accounting.recognize(order, DAY, accountant)
+    sales.record_signature(order, DAY, manager)
+    accounting.authorize_shipment(order, DAY, accountant)
+    warehouse.prepare_shipment(order, DAY, clerk)
+    warehouse.issue_shipment_documents(order, DAY, clerk)
+    warehouse.post_shipment(order, DAY, clerk)
+    accounting.recognize_sale(order, DAY, accountant)
     pay(order, accountant, "БВ-02", "final")
-    accounting.settle(order, DAY, accountant)
+    accounting.record_settlement(order, DAY, accountant)
     return order
 
 

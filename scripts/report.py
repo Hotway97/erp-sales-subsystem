@@ -12,14 +12,25 @@ REPORT = DOCS / "report"
 
 def build():
     """Проверить наличие иллюстраций и свободного места для нумерации страниц."""
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome")
+    title = next(DOCS.glob("сканы Титул*.pdf"), None)
+    if not title or not (REPORT / "report.html").is_file():
+        raise SystemExit(
+            "Для сборки нужны локальные материалы в docs/ — титульные листы и report/report.html."
+        )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome")
         page = browser.new_page()
         page.goto((REPORT / "report.html").as_uri())
         page.emulate_media(media="print")
-        assert page.evaluate("Array.from(document.images).every(i=>i.naturalWidth>0)")
+        assert page.evaluate(
+            "Array.from(document.images).every(image=>image.naturalWidth>0)"
+        )
         margins = page.evaluate(
-            """Array.from(document.querySelectorAll('section'),s=>Math.floor(s.getBoundingClientRect().bottom-s.lastElementChild.getBoundingClientRect().bottom))"""
+            """Array.from(document.querySelectorAll('section'),section => {
+                const bottom = section.getBoundingClientRect().bottom;
+                const textBottom = section.lastElementChild.getBoundingClientRect().bottom;
+                return Math.floor(bottom - textBottom);
+            })"""
         )
         print("Нижние поля в px", margins)
         assert min(margins) >= 56, "Содержимое страницы заходит на номер"
@@ -29,7 +40,7 @@ def build():
         assert len(body.pages) == len(margins)
         browser.close()
     result = PdfWriter()
-    result.append(next(DOCS.glob("сканы Титул*.pdf")))
+    result.append(title)
     result.append(body)
     result.write(REPORT / "variant-1.pdf")
 

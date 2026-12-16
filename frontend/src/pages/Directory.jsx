@@ -20,18 +20,65 @@ const titles = {
   is_active: "Активен",
   password: "Пароль",
 };
+/** Отобразить данные справочника в пользовательском формате. */
+function displayValue(record, field) {
+  if (field === "role") return roles[record.role];
+  if (field === "is_active") return record.is_active ? "Да" : "Нет";
+  return record[field] || "—";
+}
+
+/** Ограничить набор полей при редактировании существующей записи. */
+function editableFields(page, record) {
+  if (page === "users") {
+    return record.id ? ["role", "is_active"] : ["username", "password", "role"];
+  }
+  return fields[page].filter((field) => !record.id || field !== "code");
+}
+
+/** Выбрать элемент ввода по типу поля. */
+function EditorField({ field, record }) {
+  if (field === "role")
+    return (
+      <select name={field} defaultValue={record.role}>
+        {Object.entries(roles).map(([roleName, label]) => (
+          <option key={roleName} value={roleName}>
+            {label}
+          </option>
+        ))}
+      </select>
+    );
+  if (field === "is_active")
+    return (
+      <select name={field} defaultValue={String(record.is_active)}>
+        <option value="true">Да</option>
+        <option value="false">Нет</option>
+      </select>
+    );
+  if (field === "kind")
+    return (
+      <select name={field} defaultValue={record.kind}>
+        <option>А</option>
+        <option>П</option>
+        <option>А/П</option>
+      </select>
+    );
+  return (
+    <input
+      name={field}
+      type={field === "password" ? "password" : "text"}
+      defaultValue={record[field]}
+      required={field !== "inn"}
+    />
+  );
+}
+
 /** Сформировать форму только из записываемых полей справочника. */
 function Editor({ page, edit, run, close }) {
-  const names =
-    page === "users"
-      ? edit.id
-        ? ["role", "is_active"]
-        : ["username", "password", "role"]
-      : fields[page].filter((k) => !edit.id || k !== "code");
+  const names = editableFields(page, edit);
   /** Сохранить изменения и закрыть форму только после ответа сервера. */
-  function save(e) {
-    e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.target));
+  function save(event) {
+    event.preventDefault();
+    const body = Object.fromEntries(new FormData(event.target));
     run(async () => {
       await api(
         page + "/" + (edit.id ? edit.id + "/" : ""),
@@ -43,31 +90,10 @@ function Editor({ page, edit, run, close }) {
   }
   return (
     <form className="fields" onSubmit={save}>
-      {names.map((k) => (
-        <label key={k}>
-          {titles[k]}
-          {k === "role" ? (
-            <select name={k} defaultValue={edit.role}>
-              {Object.entries(roles).map(([v, label]) => (
-                <option key={v} value={v}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          ) : k === "is_active" ? (
-            <select name={k} defaultValue={String(edit.is_active)}>
-              <option value="true">Да</option>
-              <option value="false">Нет</option>
-            </select>
-          ) : (
-            <input
-              name={k}
-              type={k === "password" ? "password" : "text"}
-              defaultValue={edit[k]}
-              placeholder={k === "kind" ? "А, П или А/П" : ""}
-              required={k !== "inn"}
-            />
-          )}
+      {names.map((field) => (
+        <label key={field}>
+          {titles[field]}
+          <EditorField field={field} record={edit} />
         </label>
       ))}
       <button>Сохранить</button>
@@ -80,12 +106,11 @@ function Editor({ page, edit, run, close }) {
 /** Показать справочники, банковские документы и остатки в рамках прав кабинета. */
 export function Directory({ page, user, run, version }) {
   const [edit, setEdit] = useState(null);
-  const state = useData(
-    page === "payments"
-      ? ["payments/", "bank-statements/"]
-      : [page === "stock" ? "stock-balances/" : page + "/"],
-    version,
-  );
+  const paths = {
+    payments: ["payments/", "bank-statements/"],
+    stock: ["stock-balances/"],
+  };
+  const state = useData(paths[page] || [page + "/"], version);
   if (!state.data) return <Loading state={state} />;
   const [rows, statements] = state.data;
   if (page === "stock") {
@@ -101,13 +126,13 @@ export function Directory({ page, user, run, version }) {
             "Доступно",
             ...(finance ? ["Себестоимость ед."] : []),
           ]}
-          rows={rows.map((r) => [
-            r.code,
-            r.name,
-            r.quantity,
-            r.reserved,
-            <b>{r.available}</b>,
-            ...(finance ? [money(r.cost)] : []),
+          rows={rows.map((record) => [
+            record.code,
+            record.name,
+            record.quantity,
+            record.reserved,
+            <b>{record.available}</b>,
+            ...(finance ? [money(record.cost)] : []),
           ])}
         />
       </section>
@@ -120,28 +145,47 @@ export function Directory({ page, user, run, version }) {
           <h2>Платежи по заказам</h2>
           <Table
             cols={["Заказ", "Выписка", "Дата", "Вид", "Сумма", "Состояние"]}
-            rows={rows.map((r) => [
-              <a href={"#orders/" + r.order}>№ {r.order}</a>,
-              r.statement,
-              date(r.date),
-              r.kind === "advance" ? "Аванс" : "Доплата",
-              money(r.amount),
-              r.posted ? "Проведён" : "Черновик",
+            rows={rows.map((record) => [
+              <a href={"#orders/" + record.order}>№ {record.order}</a>,
+              record.statement,
+              date(record.date),
+              record.kind === "advance" ? "Аванс" : "Доплата",
+              money(record.amount),
+              record.posted ? "Проведён" : "Черновик",
             ])}
           />
-          <a href="#orders">Открыть заказ для регистрации платежа →</a>
+          {user.rights.includes("post") && (
+            <a href="#orders">Открыть заказ для регистрации платежа →</a>
+          )}
         </section>
         <section>
           <h2>Банковские выписки</h2>
           <Table
             cols={["Номер", "Дата"]}
-            rows={statements.map((s) => [s.number, date(s.date)])}
+            rows={statements.map((statement) => [
+              statement.number,
+              date(statement.date),
+            ])}
           />
         </section>
       </>
     );
   const admin = user.rights.includes("edit_catalog");
   const cols = fields[page];
+
+  /** Администратор меняет роль и активность только других пользователей. */
+  function tableRow(record) {
+    const cells = cols.map((field) => displayValue(record, field));
+    if (!admin) return cells;
+    if (page === "users" && record.id === user.id) return [...cells, "Вы"];
+    return [
+      ...cells,
+      <button className="secondary" onClick={() => setEdit(record)}>
+        Изменить
+      </button>,
+    ];
+  }
+
   return (
     <section>
       {admin &&
@@ -155,29 +199,11 @@ export function Directory({ page, user, run, version }) {
           <button onClick={() => setEdit({})}>Добавить</button>
         ))}
       <Table
-        cols={[...cols.map((k) => titles[k]), ...(admin ? ["Действия"] : [])]}
-        rows={rows.map((r) => [
-          ...cols.map((k) =>
-            k === "role"
-              ? roles[r.role]
-              : k === "is_active"
-                ? r.is_active
-                  ? "Да"
-                  : "Нет"
-                : r[k] || "—",
-          ),
-          ...(admin
-            ? [
-                page === "users" && r.id === user.id ? (
-                  "Вы"
-                ) : (
-                  <button className="secondary" onClick={() => setEdit(r)}>
-                    Изменить
-                  </button>
-                ),
-              ]
-            : []),
-        ])}
+        cols={[
+          ...cols.map((field) => titles[field]),
+          ...(admin ? ["Действия"] : []),
+        ]}
+        rows={rows.map(tableRow)}
       />
     </section>
   );

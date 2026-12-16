@@ -36,6 +36,16 @@ const menu = {
   warehouses: ["Склады", Warehouse],
   accounts: ["План счетов", BookOpen],
 };
+const orderTitles = {
+  warehouse_clerk: "Очередь отгрузок",
+  accountant: "Задачи учёта",
+};
+const pages = {
+  overview: Orders,
+  orders: Orders,
+  reports: Reports,
+  ledger: Reports,
+};
 const starts = { administrator: "users", director: "overview" };
 /** Логотип рабочего пространства. */
 function Brand() {
@@ -49,9 +59,9 @@ function Brand() {
 /** Войти без сохранения пароля в хранилище приложения. */
 function Login({ run }) {
   /** Передать данные формы в API авторизации. */
-  function login(e) {
-    e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.target));
+  function login(event) {
+    event.preventDefault();
+    const body = Object.fromEntries(new FormData(event.target));
     run(async () => {
       const result = await api("auth/login/", body);
       sessionStorage.token = result.token;
@@ -99,17 +109,9 @@ function Cabinet({ user, run, version, refresh }) {
   const [page, id] = route.split("/");
   const key = page || starts[user.role] || "orders";
   const allowed = menu[key] && user.rights.includes(key);
-  const title =
-    user.role === "warehouse_clerk"
-      ? "Очередь отгрузок"
-      : user.role === "accountant"
-        ? "Задачи учёта"
-        : "Заказы";
-  const Page = ["overview", "orders"].includes(key)
-    ? Orders
-    : ["reports", "ledger"].includes(key)
-      ? Reports
-      : Directory;
+  const ordersTitle = orderTitles[user.role] || "Заказы";
+  const pageTitle = key === "orders" ? ordersTitle : menu[key]?.[0];
+  const Page = pages[key] || Directory;
   /** Завершить сессию на сервере и очистить ключ вкладки. */
   async function logout() {
     await api("auth/logout/", {});
@@ -122,11 +124,15 @@ function Cabinet({ user, run, version, refresh }) {
         <Brand />
         <nav>
           {Object.entries(menu)
-            .filter(([k]) => user.rights.includes(k))
-            .map(([k, [name, Icon]]) => (
-              <a key={k} className={k === key ? "active" : ""} href={"#" + k}>
+            .filter(([pageKey]) => user.rights.includes(pageKey))
+            .map(([pageKey, [name, Icon]]) => (
+              <a
+                key={pageKey}
+                className={pageKey === key ? "active" : ""}
+                href={"#" + pageKey}
+              >
                 <Icon size={18} />
-                {k === "orders" ? title : name}
+                {pageKey === "orders" ? ordersTitle : name}
               </a>
             ))}
         </nav>
@@ -143,13 +149,7 @@ function Cabinet({ user, run, version, refresh }) {
         <header>
           <div>
             <small>ПРОДАЖИ &nbsp; / &nbsp; САМОВЫВОЗ</small>
-            <h1>
-              {allowed
-                ? key === "orders"
-                  ? title
-                  : menu[key][0]
-                : "Доступ запрещён"}
-            </h1>
+            <h1>{allowed ? pageTitle : "Доступ запрещён"}</h1>
           </div>
           <button className="secondary" onClick={refresh}>
             <RefreshCw size={16} />
@@ -180,7 +180,7 @@ function App() {
     [version, setVersion] = useState(0);
   /** Обновить данные открытого раздела. */
   function refresh() {
-    setVersion((v) => v + 1);
+    setVersion((currentVersion) => currentVersion + 1);
     setError("");
   }
   /** Не отправлять повторную команду до завершения текущей. */
@@ -191,8 +191,8 @@ function App() {
     try {
       await action();
       refresh();
-    } catch (e) {
-      setError(e.message);
+    } catch (error) {
+      setError(error.message);
     } finally {
       setBusy(false);
     }

@@ -9,7 +9,7 @@ from apps.catalog.models import Contract, Invoice
 
 from .models import Reservation, SalesOrder, ShipmentApproval, StockBalance
 
-START = date(2027, 1, 1)
+OPENING_DATE = date(2027, 1, 1)
 
 
 class Conflict(APIException):
@@ -17,34 +17,34 @@ class Conflict(APIException):
     default_detail = "Операция недоступна на текущем этапе"
 
 
-def check(condition, message=None):
+def require_condition(condition, message=None):
     """Прервать переход без частичного сохранения данных."""
     if not condition:
         raise Conflict(message)
 
 
-def locked(pk, day, *, for_shipment=False):
+def lock_order(pk, day, *, for_shipment=False):
     """Сериализовать конкурирующие операции и проверить дату основания."""
     rows = SalesOrder.objects.select_for_update(of=("self",))
     if for_shipment:
         rows = rows.filter(approval__isnull=False)
     order = get_object_or_404(rows, pk=pk)
     if for_shipment:
-        check(order.stage in ("approved", "packing"))
-    check(
+        require_condition(order.stage in ("approved", "packing"))
+    require_condition(
         day >= order.last_date, f"Дата операции должна быть не ранее {order.last_date}"
     )
     return order
 
 
-def advance(order, stage, day):
+def set_order_stage(order, stage, day):
     """Сохранить этап и нижнюю границу следующей даты."""
     order.stage = stage
     order.last_date = day
     order.save()
 
 
-def stock_rows(order, lock=False):
+def stock_by_product(order, lock=False):
     """Взять строки в стабильном порядке для предотвращения взаимных блокировок."""
     rows = StockBalance.objects.filter(
         warehouse=order.warehouse, product_id__in=order.items.values("product_id")
@@ -65,11 +65,11 @@ def shortages(order, rows):
     return missing
 
 
-def issue(order, day, user):
+def issue_documents(order, day, user):
     """Зафиксировать состав заказа и выпустить счёт на половину договора."""
-    check(order.stage == "draft")
-    missing = shortages(order, stock_rows(order))
-    check(not missing, {"Не хватает": missing})
+    require_condition(order.stage == "draft")
+    missing = shortages(order, stock_by_product(order))
+    require_condition(not missing, {"Не хватает": missing})
     order.contract = Contract.objects.create(
         number=f"Д-{order.pk}", date=day, amount=order.amount
     )
@@ -79,15 +79,15 @@ def issue(order, day, user):
         date=day,
         amount=order.amount // 2,
     )
-    advance(order, "issued", day)
+    set_order_stage(order, "issued", day)
 
 
-def reserve(order, day, user):
+def reserve_stock(order, day, user):
     """После блокировки повторно проверить наличие и зарезервировать весь заказ."""
-    check(order.stage == "issued")
-    rows = stock_rows(order, True)
+    require_condition(order.stage == "issued")
+    rows = stock_by_product(order, lock=True)
     missing = shortages(order, rows)
-    check(not missing, {"Не хватает": missing})
+    require_condition(not missing, {"Не хватает": missing})
     for item in order.items.all():
         Reservation.objects.update_or_create(
             item=item,
@@ -99,54 +99,56 @@ def reserve(order, day, user):
                 "date": day,
             },
         )
-    advance(order, "reserved", day)
+    set_order_stage(order, "reserved", day)
 
 
-def active(order):
+def get_active_reservations(order):
     """Проверить соответствие резерва каждой строке, товару и складу."""
     rows = list(
         Reservation.objects.filter(item__order=order, status="active").select_related(
             "item", "stock"
         )
     )
-    check(
+    require_condition(
         rows
         and len(rows) == order.items.count()
         and all(
-            r.quantity == r.item.quantity
-            and r.stock.product_id == r.item.product_id
-            and r.stock.warehouse_id == order.warehouse_id
-            for r in rows
+            reservation.quantity == reservation.item.quantity
+            and reservation.stock.product_id == reservation.item.product_id
+            and reservation.stock.warehouse_id == order.warehouse_id
+            for reservation in rows
         ),
         "Требуется полный резерв",
     )
     return rows
 
 
-def release(order, day, user):
+def release_stock(order, day, user):
     """Снять резерв до подписи и проведения первого платежа."""
-    check(order.stage == "reserved" and not order.contract.signed_on)
-    active(order)
+    require_condition(order.stage == "reserved" and not order.contract.signed_on)
+    get_active_reservations(order)
     Reservation.objects.filter(item__order=order).update(status="released")
-    advance(order, "issued", day)
+    set_order_stage(order, "issued", day)
 
 
-def sign(order, day, user):
+def record_signature(order, day, user):
     """Зарегистрировать возврат подписанного бумажного договора."""
-    check(order.stage in ("reserved", "advanced") and not order.contract.signed_on)
-    active(order)
+    require_condition(
+        order.stage in ("reserved", "advanced") and not order.contract.signed_on
+    )
+    get_active_reservations(order)
     order.contract.signed_on = day
     order.contract.signed_by = user
     order.contract.save()
-    advance(order, order.stage, day)
+    set_order_stage(order, order.stage, day)
 
 
-def approve(order, day, user):
+def approve_shipment(order, day, user):
     """Выдать разрешение складу после подтверждения оплаты бухгалтерией."""
-    check(
+    require_condition(
         order.stage == "advanced" and order.contract.signed_on,
         "Нужны аванс и подписанный договор",
     )
-    active(order)
+    get_active_reservations(order)
     ShipmentApproval.objects.create(order=order, date=day, author=user)
-    advance(order, "approved", day)
+    set_order_stage(order, "approved", day)

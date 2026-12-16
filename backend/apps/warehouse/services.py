@@ -1,10 +1,15 @@
 """Отгрузка целиком по действующему разрешению."""
 
-from apps.sales.services import active, advance, check, stock_rows
+from apps.sales.services import (
+    get_active_reservations,
+    require_condition,
+    set_order_stage,
+    stock_by_product,
+)
 
 from .models import Shipment, ShipmentDocument, ShipmentItem, StockMovement
 
-PACKAGE = [
+REQUIRED_DOCUMENTS = [
     "Накладная",
     "Инструкция",
     "Упаковочный лист",
@@ -13,52 +18,60 @@ PACKAGE = [
 ]
 
 
-def prepare(order, day, user):
+def prepare_shipment(order, day, user):
     """Зафиксировать состав и себестоимость резерва на момент комплектации."""
-    check(order.stage == "approved" and hasattr(order, "approval"))
+    require_condition(order.stage == "approved" and hasattr(order, "approval"))
     shipment = Shipment.objects.create(order=order, date=day, author=user)
-    for row in active(order):
+    for reservation in get_active_reservations(order):
         ShipmentItem.objects.create(
             shipment=shipment,
-            reservation=row,
-            quantity=row.quantity,
-            cost=row.stock.cost,
+            reservation=reservation,
+            quantity=reservation.quantity,
+            cost=reservation.stock.cost,
         )
-    advance(order, "packing", day)
+    set_order_stage(order, "packing", day)
     return shipment
 
 
-def documents(order, day, user):
+def issue_shipment_documents(order, day, user):
     """Выпустить полный комплект с индивидуальными номерами."""
-    check(order.stage == "packing" and not order.shipment.documents.exists())
-    for i, kind in enumerate(PACKAGE, 1):
+    require_condition(
+        order.stage == "packing" and not order.shipment.documents.exists()
+    )
+    for position, kind in enumerate(REQUIRED_DOCUMENTS, 1):
         ShipmentDocument.objects.create(
-            shipment=order.shipment, kind=kind, date=day, number=f"ОТ-{order.pk}/{i}"
+            shipment=order.shipment,
+            kind=kind,
+            date=day,
+            number=f"ОТ-{order.pk}/{position}",
         )
-    advance(order, "packing", day)
+    set_order_stage(order, "packing", day)
 
 
-def check_package(shipment):
+def check_shipment_documents(shipment):
     """Сверить виды документов перед списанием и признанием продажи."""
-    check(
-        set(shipment.documents.values_list("kind", flat=True)) == set(PACKAGE),
+    require_condition(
+        set(shipment.documents.values_list("kind", flat=True))
+        == set(REQUIRED_DOCUMENTS),
         "Неполный комплект документов",
     )
 
 
-def ship(order, day, user):
+def post_shipment(order, day, user):
     """Закрыть резервы, списать товар и сформировать расходные движения."""
-    check(order.stage == "packing" and hasattr(order, "approval"))
+    require_condition(order.stage == "packing" and hasattr(order, "approval"))
     shipment = order.shipment
-    check_package(shipment)
-    rows = stock_rows(order, True)
-    reservations = {r.pk: r for r in active(order)}
+    check_shipment_documents(shipment)
+    rows = stock_by_product(order, lock=True)
+    reservations = {
+        reservation.pk: reservation for reservation in get_active_reservations(order)
+    }
     items = list(shipment.items.all())
-    check({i.reservation_id for i in items} == set(reservations))
+    require_condition({item.reservation_id for item in items} == set(reservations))
     for item in items:
         reservation = reservations[item.reservation_id]
         stock = rows[reservation.item.product_id]
-        check(
+        require_condition(
             stock.quantity >= stock.reserved and reservation.quantity == item.quantity
         )
         stock.quantity -= item.quantity
@@ -71,4 +84,4 @@ def ship(order, day, user):
     shipment.posted_on = day
     shipment.posted_by = user
     shipment.save()
-    advance(order, "shipped", day)
+    set_order_stage(order, "shipped", day)

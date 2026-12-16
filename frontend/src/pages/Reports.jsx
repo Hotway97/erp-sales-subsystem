@@ -36,23 +36,23 @@ function Journal({ rows }) {
   return (
     <Table
       cols={["№", "Дата", "Заказ", "Основание", "Дт", "Кт", "Сумма", "Автор"]}
-      rows={rows.map((r) => [
-        r.step,
-        date(r.date),
-        <a href={"#orders/" + r.order}>№ {r.order}</a>,
-        r.source,
-        r.debit,
-        r.credit,
-        money(r.amount),
-        r.author,
+      rows={rows.map((row) => [
+        row.step,
+        date(row.date),
+        <a href={"#orders/" + row.order}>№ {row.order}</a>,
+        row.source,
+        row.debit,
+        row.credit,
+        money(row.amount),
+        row.author,
       ])}
     />
   );
 }
 /** Раскрывать обороты выбранного счёта за тот же период. */
 function Statement({ rows, start, end }) {
-  const totals = keys.map((k) =>
-    rows.reduce((s, r) => s + r[k], 0).toLocaleString("ru-RU"),
+  const totals = keys.map((column) =>
+    rows.reduce((total, row) => total + row[column], 0).toLocaleString("ru-RU"),
   );
   return (
     <Table
@@ -67,18 +67,55 @@ function Statement({ rows, start, end }) {
         "Кон. Кт",
       ]}
       rows={[
-        ...rows.map((r) => [
-          <a href={["#ledger", "account", r.code, start, end].join("/")}>
-            {r.code}
+        ...rows.map((row) => [
+          <a href={["#ledger", "account", row.code, start, end].join("/")}>
+            {row.code}
           </a>,
-          r.name,
-          ...keys.map((k) => (r[k] ? r[k].toLocaleString("ru-RU") : "—")),
+          row.name,
+          ...keys.map((column) =>
+            row[column] ? row[column].toLocaleString("ru-RU") : "—",
+          ),
         ]),
         ["Итого", "", ...totals],
       ]}
     />
   );
 }
+const balanceCodes = [
+  "1150",
+  "1210",
+  "1230",
+  "1250",
+  "1600",
+  "1310",
+  "1370",
+  "1520",
+  "1700",
+];
+const incomeCodes = ["2110", "2120", "2100", "2200", "2300", "2400"];
+
+/** Выбрать форму и сохранить порядок строк из контрольного расчёта. */
+function ReportTable({ kind, rows, start, end }) {
+  if (kind === "entries") return <Journal rows={rows} />;
+  if (kind === "osv") return <Statement rows={rows} start={start} end={end} />;
+  const codes = kind === "balance" ? balanceCodes : incomeCodes;
+  return (
+    <Table
+      cols={["Код", "Показатель", "Сумма"]}
+      rows={codes.map((code) => [code, labels[code], money(rows[code])])}
+    />
+  );
+}
+
+/** Указать источник расшифровки журнала в заголовке. */
+function reportTitle(kind, filter, value) {
+  if (kind === "osv") return "Оборотно-сальдовая ведомость";
+  if (kind !== "entries") return forms[kind];
+  if (filter === "account") return "Счёт " + value;
+  if (filter === "order") return "Заказ № " + value;
+  return "Журнал проводок";
+}
+
 /** Выбрать период и запросить рассчитанные сервером показатели. */
 export function Reports({ page, id, version }) {
   const ledger = page === "ledger";
@@ -86,33 +123,23 @@ export function Reports({ page, id, version }) {
   const value = new URLSearchParams("code=" + raw).get("code");
   const [start, setStart] = useState(from || "2027-01-01"),
     [end, setEnd] = useState(to || "2027-01-31");
-  const kind = ledger ? "entries" : Object.hasOwn(forms, id) ? id : "osv";
-  const filter =
-    ledger && ["account", "order"].includes(id)
-      ? "&" + id + "=" + encodeURIComponent(value)
-      : "";
-  const state = useData(
-    [
-      (ledger ? "accounting/" : "reports/") +
-        kind +
-        "/?start=" +
-        (kind === "balance" ? "2027-01-01" : start) +
-        "&end=" +
-        end +
-        filter,
-    ],
-    version,
-  );
+  const reportKind = Object.hasOwn(forms, id) ? id : "osv";
+  const kind = ledger ? "entries" : reportKind;
+  const parameters = new URLSearchParams({ end });
+  if (kind !== "balance") parameters.set("start", start);
+  if (ledger && ["account", "order"].includes(id)) parameters.set(id, value);
+  const path = ledger ? "accounting/entries/" : `reports/${kind}/`;
+  const state = useData([path + "?" + parameters.toString()], version);
   const rows = state.data?.[0];
   return (
     <>
       {!ledger && (
         <div className="tabs">
-          {Object.entries(forms).map(([k, label]) => (
+          {Object.entries(forms).map(([column, label]) => (
             <a
-              key={k}
-              className={kind === k ? "chosen" : ""}
-              href={"#reports/" + k}
+              key={column}
+              className={kind === column ? "chosen" : ""}
+              href={"#reports/" + column}
             >
               {label}
             </a>
@@ -121,15 +148,7 @@ export function Reports({ page, id, version }) {
       )}
       <section>
         <div className="line">
-          <h2>
-            {ledger
-              ? filter
-                ? (id === "order" ? "Заказ № " : "Счёт ") + value
-                : "Журнал проводок"
-              : kind === "osv"
-                ? "Оборотно-сальдовая ведомость"
-                : forms[kind]}
-          </h2>
+          <h2>{reportTitle(kind, id, value)}</h2>
           <Print />
         </div>
         <div className="fields">
@@ -139,7 +158,7 @@ export function Reports({ page, id, version }) {
               <input
                 type="date"
                 value={start}
-                onChange={(e) => setStart(e.target.value)}
+                onChange={(event) => setStart(event.target.value)}
               />
             </label>
           )}
@@ -148,35 +167,15 @@ export function Reports({ page, id, version }) {
             <input
               type="date"
               value={end}
-              onChange={(e) => setEnd(e.target.value)}
+              onChange={(event) => setEnd(event.target.value)}
             />
           </label>
           <p>Суммы в рублях</p>
         </div>
-        {!rows ? (
-          <Loading state={state} />
-        ) : ledger ? (
-          <Journal rows={rows} />
-        ) : kind === "osv" ? (
-          <Statement {...{ rows, start, end }} />
+        {rows ? (
+          <ReportTable kind={kind} rows={rows} start={start} end={end} />
         ) : (
-          <Table
-            cols={["Код", "Показатель", "Сумма"]}
-            rows={(kind === "balance"
-              ? [
-                  "1150",
-                  "1210",
-                  "1230",
-                  "1250",
-                  "1600",
-                  "1310",
-                  "1370",
-                  "1520",
-                  "1700",
-                ]
-              : ["2110", "2120", "2100", "2200", "2300", "2400"]
-            ).map((k) => [k, labels[k], money(rows[k])])}
-          />
+          <Loading state={state} />
         )}
       </section>
     </>

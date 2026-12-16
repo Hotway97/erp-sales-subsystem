@@ -3,27 +3,28 @@
 from collections import defaultdict
 from datetime import date
 
-from rest_framework import serializers as s
+from django.db.models import Q
+from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from apps.accounts.access import require
 from apps.catalog.models import Account
-from apps.sales.services import START
+from apps.sales.services import OPENING_DATE
 
 from .models import AccountingEntry, OpeningBalance
 
 
-class Period(s.Serializer):
-    start = s.DateField(default=START)
-    end = s.DateField(default=date(2027, 1, 31))
-    account = s.CharField(required=False)
-    order = s.IntegerField(required=False)
+class Period(serializers.Serializer):
+    start = serializers.DateField(default=OPENING_DATE)
+    end = serializers.DateField(default=date(2027, 1, 31))
+    account = serializers.CharField(required=False)
+    order = serializers.IntegerField(required=False)
 
     def validate(self, attrs):
         """Проверить включительные границы учётного периода."""
-        if not START <= attrs["start"] <= attrs["end"]:
-            raise s.ValidationError("Недопустимый период")
+        if not OPENING_DATE <= attrs["start"] <= attrs["end"]:
+            raise serializers.ValidationError("Недопустимый период")
         return attrs
 
 
@@ -31,21 +32,21 @@ def turnover(start, end):
     """Перенести более ранние обороты в начальное сальдо периода."""
     opening = defaultdict(
         int,
-        OpeningBalance.objects.filter(date=START).values_list(
+        OpeningBalance.objects.filter(date=OPENING_DATE).values_list(
             "account__code", "amount"
         ),
     )
     debit = defaultdict(int)
     credit = defaultdict(int)
-    for day, dt, kt, value in AccountingEntry.objects.filter(date__lte=end).values_list(
-        "date", "debit_id", "credit_id", "amount"
-    ):
+    for day, debit_code, credit_code, amount in AccountingEntry.objects.filter(
+        date__lte=end
+    ).values_list("date", "debit_id", "credit_id", "amount"):
         if day < start:
-            opening[dt] += value
-            opening[kt] -= value
+            opening[debit_code] += amount
+            opening[credit_code] -= amount
         else:
-            debit[dt] += value
-            credit[kt] += value
+            debit[debit_code] += amount
+            credit[credit_code] += amount
     rows = []
     for code, name in Account.objects.order_by("id").values_list("code", "name"):
         initial = opening[code]
@@ -67,18 +68,25 @@ def turnover(start, end):
 
 def balance(rows):
     """Включить накопленный результат продаж в строку 1370 без закрывающих записей."""
-    net = {r["code"]: r["closing_dt"] - r["closing_kt"] for r in rows}
+    closing_balance = {
+        row["code"]: row["closing_dt"] - row["closing_kt"] for row in rows
+    }
+    # Знак сальдо в ОСВ положителен по дебету и отрицателен по кредиту.
+    accumulated_profit = -sum(
+        closing_balance[code] for code in ("90.1", "90.2", "90.3")
+    )
     assets = {
-        "1150": net["01"] + net["02"],
-        "1210": net["10"] + net["20"] + net["43"],
-        "1230": sum(max(net[k], 0) for k in ("60.1", "62.2")),
-        "1250": net["51"],
+        "1150": closing_balance["01"] + closing_balance["02"],
+        "1210": closing_balance["10"] + closing_balance["20"] + closing_balance["43"],
+        "1230": sum(max(closing_balance[code], 0) for code in ("60.1", "62.2")),
+        "1250": closing_balance["51"],
     }
     liabilities = {
-        "1310": -net["80"],
-        "1370": -sum(net[k] for k in ("84", "90.1", "90.2", "90.3")),
+        "1310": -closing_balance["80"],
+        "1370": -closing_balance["84"] + accumulated_profit,
         "1520": sum(
-            max(-net[k], 0) for k in ("60.2", "62.1", "68.2", "68.3", "69", "70")
+            max(-closing_balance[code], 0)
+            for code in ("60.2", "62.1", "68.2", "68.3", "69", "70")
         ),
     }
     return {
@@ -91,46 +99,64 @@ def balance(rows):
 
 def income(rows):
     """Вычесть НДС из продаж и себестоимость из выручки за период."""
-    by_code = {r["code"]: r for r in rows}
+    by_code = {row["code"]: row for row in rows}
     revenue = by_code["90.1"]["kt"] - by_code["90.3"]["dt"]
     cost = by_code["90.2"]["dt"]
+    profit = revenue - cost
     return {
         "2110": revenue,
         "2120": cost,
-        **dict.fromkeys(("2100", "2200", "2300", "2400"), revenue - cost),
+        "2100": profit,
+        "2200": profit,
+        "2300": profit,
+        "2400": profit,
     }
 
 
+def entry_source(entry):
+    """Определить название основания и ответственного за проводку."""
+    if entry.payment_id:
+        statement = entry.payment.statement
+        return (
+            f"Платёж № {entry.payment_id} · выписка {statement.number}",
+            entry.payment.posted_by,
+        )
+    if entry.recognition_id:
+        shipment = entry.recognition.shipment
+        waybill = shipment.documents.get(kind="Накладная")
+        source = f"Продажа № {entry.recognition_id} · {entry.order.contract.number} · {waybill.number}"
+        return source, entry.recognition.author
+    source = f"Расчёт № {entry.settlement_id} · платёж № {entry.settlement.payment_id}"
+    return source, entry.settlement.author
+
+
 def journal(start, end, account=None, order=None):
-    """Раскрыть основание, дату и автора каждой записи."""
+    """Выбрать проводки за период с фильтрами по счёту и номеру заказа."""
+    entries = AccountingEntry.objects.filter(date__range=(start, end))
+    if account:
+        entries = entries.filter(Q(debit_id=account) | Q(credit_id=account))
+    if order is not None:
+        entries = entries.filter(order_id=order)
+
+    entries = entries.select_related(
+        "payment__statement",
+        "payment__posted_by",
+        "order__contract",
+        "recognition__shipment",
+        "recognition__author",
+        "settlement__author",
+    )
     result = []
-    for e in AccountingEntry.objects.filter(date__range=(start, end)).order_by(
-        "date", "id"
-    ):
-        if (
-            account
-            and account not in (e.debit_id, e.credit_id)
-            or order
-            and order != e.order_id
-        ):
-            continue
-        if e.payment_id:
-            source = f"Платёж № {e.payment_id} · выписка {e.payment.statement.number}"
-            author = e.payment.posted_by
-        elif e.recognition_id:
-            source = f"Продажа № {e.recognition_id} · {e.order.contract.number} · {e.recognition.shipment.documents.get(kind='Накладная').number}"
-            author = e.recognition.author
-        else:
-            source = f"Расчёт № {e.settlement_id} · платёж № {e.settlement.payment_id}"
-            author = e.settlement.author
+    for entry in entries.order_by("date", "id"):
+        source, author = entry_source(entry)
         result.append(
             {
-                "order": e.order_id,
-                "step": e.step,
-                "date": e.date,
-                "debit": e.debit_id,
-                "credit": e.credit_id,
-                "amount": e.amount,
+                "order": entry.order_id,
+                "step": entry.step,
+                "date": entry.date,
+                "debit": entry.debit_id,
+                "credit": entry.credit_id,
+                "amount": entry.amount,
                 "source": source,
                 "author": author.username,
             }

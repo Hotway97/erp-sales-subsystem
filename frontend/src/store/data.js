@@ -29,19 +29,20 @@ export function date(value) {
 }
 /** Связать загрузку с маршрутом и исключить ответы устаревших запросов. */
 export function useData(paths, version = 0) {
-  const key = paths.join("|");
-  const [state, set] = useState({});
+  // Массив пересоздаётся при отрисовке. Сравниваем сами адреса запросов.
+  const key = JSON.stringify(paths);
+  const [state, setState] = useState({});
   useEffect(() => {
-    let current = true;
-    Promise.all(key.split("|").map((path) => api(path)))
+    let isCurrent = true;
+    Promise.all(JSON.parse(key).map((path) => api(path)))
       .then((data) => {
-        if (current) set({ key, data });
+        if (isCurrent) setState({ key, data });
       })
-      .catch((e) => {
-        if (current) set({ key, error: e.message });
+      .catch((error) => {
+        if (isCurrent) setState({ key, error: error.message });
       });
     return () => {
-      current = false;
+      isCurrent = false;
     };
   }, [key, version]);
   return state.key === key ? state : {};

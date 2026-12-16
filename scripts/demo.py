@@ -10,15 +10,15 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 URL = os.getenv("DEMO_URL", "http://127.0.0.1:5173/")
-MANAGER = "sales_manager"
-CLERK = "warehouse_clerk"
-BOOK = "accountant"
+SALES_MANAGER = "sales_manager"
+WAREHOUSE_CLERK = "warehouse_clerk"
+ACCOUNTANT = "accountant"
 
 
 def scenario(page):
     """Провести вариант в браузере и сохранить контрольные снимки."""
     page.set_default_timeout(7000)
-    page.on("pageerror", lambda e: print("Browser error", e))
+    page.on("pageerror", lambda error: print("Browser error", error))
     page.goto(URL)
 
     def click(text):
@@ -60,11 +60,16 @@ def scenario(page):
         shot("payment-" + number)
         click("Провести платёж")
 
-    login(MANAGER)
+    login(SALES_MANAGER)
     wait("Заказы продаж · 0")
     click("Новый заказ")
     click("Сохранить заказ")
-    click("Выпустить договор и счёт")
+    operation_date = page.get_by_label("Дата операции")
+    issue = page.get_by_role("button", name="Выпустить договор и счёт")
+    operation_date.fill("2027-01-11")
+    expect(issue).to_be_disabled()
+    operation_date.fill("2027-01-12")
+    issue.click()
     click("Зарезервировать")
     wait("Отметить подпись")
     shot("manager")
@@ -72,16 +77,16 @@ def scenario(page):
     wait("Печать")
     shot("contract")
     click("Назад")
-    open_order(BOOK)
+    open_order(ACCOUNTANT)
     pay("БВ-01")
     wait("Аванс получен")
-    open_order(MANAGER)
+    open_order(SALES_MANAGER)
     click("Отметить подпись")
     expect(page.get_by_text("Подписано ·", exact=False)).to_be_visible()
-    open_order(BOOK)
+    open_order(ACCOUNTANT)
     click("Разрешить отгрузку")
     wait("Отгрузка разрешена")
-    open_order(CLERK)
+    open_order(WAREHOUSE_CLERK)
     click("Подготовить отгрузку")
     click("Оформить комплект")
     wait("Провести отгрузку")
@@ -97,7 +102,7 @@ def scenario(page):
         == 403
     )
     shot("denied")
-    open_order(BOOK)
+    open_order(ACCOUNTANT)
     wait("Учесть продажу")
     shot("accountant")
     click("Учесть продажу")
@@ -105,6 +110,9 @@ def scenario(page):
     click("Провести операцию № 6")
     wait("Завершён")
     shot("chain")
+    click("Проводки заказа →")
+    wait("62.1")
+    expect(page.locator("tbody tr")).to_have_count(6)
     click("Проводки")
     wait("Журнал проводок")
     wait("62.1")
@@ -129,12 +137,12 @@ def scenario(page):
     click("Добавить")
     page.get_by_label("Логин").fill("demo_assistant")
     page.get_by_label("Пароль").fill(token_urlsafe())
-    page.locator('select[name="role"]').select_option(CLERK)
+    page.locator('select[name="role"]').select_option(WAREHOUSE_CLERK)
     click("Сохранить")
     wait("demo_assistant")
     row = page.locator("tr").filter(has_text="demo_assistant")
     row.get_by_text("Изменить").click()
-    page.locator('select[name="role"]').select_option(MANAGER)
+    page.locator('select[name="role"]').select_option(SALES_MANAGER)
     page.get_by_label("Активен").select_option("false")
     click("Сохранить")
     expect(row).to_contain_text("Нет")
@@ -144,8 +152,10 @@ def scenario(page):
 
 
 if __name__ == "__main__":
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL", "chrome"))
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            channel=os.getenv("BROWSER_CHANNEL", "chrome")
+        )
         page = browser.new_page(viewport={"width": 1440, "height": 920}, locale="ru-RU")
         try:
             scenario(page)

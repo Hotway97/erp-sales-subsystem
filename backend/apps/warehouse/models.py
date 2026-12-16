@@ -1,42 +1,44 @@
 """Комплектация и фактическое списание со склада."""
 
 from django.conf import settings
-from django.db import models as m
+from django.db import models
 
 from apps.catalog.models import Document
 from apps.sales.models import Reservation, SalesOrder, StockBalance
 
 
-class Shipment(m.Model):
-    order = m.OneToOneField(SalesOrder, m.PROTECT)
-    author = m.ForeignKey(settings.AUTH_USER_MODEL, m.PROTECT, related_name="+")
-    date = m.DateField()
-    posted_on = m.DateField(null=True)
-    posted_by = m.ForeignKey(settings.AUTH_USER_MODEL, m.PROTECT, null=True)
+class Shipment(models.Model):
+    order = models.OneToOneField(SalesOrder, models.PROTECT)
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, models.PROTECT, related_name="+"
+    )
+    date = models.DateField()
+    posted_on = models.DateField(null=True)
+    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, models.PROTECT, null=True)
 
 
-class ShipmentItem(m.Model):
-    shipment = m.ForeignKey(Shipment, m.PROTECT, related_name="items")
-    reservation = m.OneToOneField(Reservation, m.PROTECT)
-    quantity = m.PositiveIntegerField()
-    cost = m.PositiveBigIntegerField()
+class ShipmentItem(models.Model):
+    shipment = models.ForeignKey(Shipment, models.PROTECT, related_name="items")
+    reservation = models.OneToOneField(Reservation, models.PROTECT)
+    quantity = models.PositiveIntegerField()
+    cost = models.PositiveBigIntegerField()
 
 
 class ShipmentDocument(Document):
-    shipment = m.ForeignKey(Shipment, m.PROTECT, related_name="documents")
-    kind = m.CharField(max_length=48)
+    shipment = models.ForeignKey(Shipment, models.PROTECT, related_name="documents")
+    kind = models.CharField(max_length=48)
 
     class Meta:
         constraints = [
-            m.UniqueConstraint(
+            models.UniqueConstraint(
                 fields=["shipment", "kind"], name="unique_package_document"
             )
         ]
 
 
-class StockMovement(m.Model):
-    item = m.OneToOneField(ShipmentItem, m.PROTECT)
-    stock = m.ForeignKey(StockBalance, m.PROTECT)
-    date = m.DateField()
-    quantity = m.PositiveIntegerField()
-    cost = m.PositiveBigIntegerField()
+class StockMovement(models.Model):
+    item = models.OneToOneField(ShipmentItem, models.PROTECT)
+    stock = models.ForeignKey(StockBalance, models.PROTECT)
+    date = models.DateField()
+    quantity = models.PositiveIntegerField()
+    cost = models.PositiveBigIntegerField()

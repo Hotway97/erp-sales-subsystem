@@ -28,13 +28,17 @@ def catalog(request, resource, pk=None):
             model = table
             fields = "__all__"
 
-    item = get_object_or_404(table, pk=pk) if pk else None
+    item = get_object_or_404(table, pk=pk) if pk is not None else None
     if request.method == "GET":
         return Response(
-            Record(item or table.objects.order_by("code"), many=not pk).data
+            Record(item or table.objects.order_by("code"), many=pk is None).data
         )
     require(request.user, "edit_catalog")
-    if (request.method == "POST") == bool(pk) or (pk and "code" in request.data):
+    if request.method == "POST" and item is not None:
+        raise serializers.ValidationError("Для создания используйте список")
+    if request.method == "PATCH" and item is None:
+        raise serializers.ValidationError("Укажите номер записи")
+    if item is not None and "code" in request.data:
         raise serializers.ValidationError("Код неизменяем")
     form = Record(item, data=request.data, partial=bool(pk))
     form.is_valid(raise_exception=True)

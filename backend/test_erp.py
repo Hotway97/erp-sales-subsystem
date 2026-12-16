@@ -5,7 +5,14 @@ from threading import Barrier
 
 import pytest
 from apps.accounting.models import OpeningBalance
-from apps.accounts.access import ADMIN, BOOK, CLERK, DIRECTOR, MANAGER, ROLES
+from apps.accounts.access import (
+    ACCOUNTANT,
+    ADMINISTRATOR,
+    DIRECTOR,
+    ROLE_PERMISSIONS,
+    SALES_MANAGER,
+    WAREHOUSE_CLERK,
+)
 from apps.catalog.models import Customer, Product, Warehouse
 from apps.sales.models import Reservation, StockBalance
 from apps.warehouse.models import StockMovement
@@ -23,7 +30,7 @@ PASSWORD = "local-test-password"
 def seed(settings, monkeypatch):
     """Подготовить контрольный набор без паролей из локального окружения."""
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
-    for name in ROLES:
+    for name in ROLE_PERMISSIONS:
         monkeypatch.setenv(name.upper() + "_PASSWORD", PASSWORD)
     call_command("seed_demo_users")
     call_command("seed_initial_balances")
@@ -40,14 +47,14 @@ def api(name, url, data=None, status=200, method=None):
     return response.json()
 
 
-def create(qty=2):
+def create_order(second_quantity=2):
     """Оформить заказ с договором до распределения запаса."""
     lines = [
-        {"product": Product.objects.get(code=code).pk, "quantity": q}
-        for code, q in [("ГП1", 1), ("ГП2", qty)]
+        {"product": Product.objects.get(code=code).pk, "quantity": quantity}
+        for code, quantity in [("ГП1", 1), ("ГП2", second_quantity)]
     ]
     order = api(
-        MANAGER,
+        SALES_MANAGER,
         "sales-orders/",
         {
             "customer": Customer.objects.get().pk,
@@ -59,47 +66,51 @@ def create(qty=2):
     )
     url = f"sales-orders/{order['id']}/"
     assert (
-        api(MANAGER, url + "issue-documents/", {"date": DAY})["contract"]["advance"]
+        api(SALES_MANAGER, url + "issue-documents/", {"date": DAY})["contract"][
+            "advance"
+        ]
         == 1300000
     )
     return url
 
 
-def payment(url, kind="advance", day=DAY):
+def create_payment_draft(url, kind="advance", day=DAY):
     """Зарегистрировать основание и платёж без проведения."""
-    statement = api(BOOK, "bank-statements/", {"number": kind, "date": day}, 201)
+    statement = api(ACCOUNTANT, "bank-statements/", {"number": kind, "date": day}, 201)
     data = {
         "order": int(url.split("/")[1]),
         "statement": statement["id"],
         "kind": kind,
         "date": day,
     }
-    api(BOOK, "payments/", dict(**data, amount=1), 400)
-    doc = api(BOOK, "payments/", dict(**data, amount=1300000))
-    return f"payments/{doc['id']}/post/"
+    api(ACCOUNTANT, "payments/", dict(**data, amount=1), 400)
+    document = api(ACCOUNTANT, "payments/", dict(**data, amount=1300000))
+    return f"payments/{document['id']}/post/"
 
 
-def packing():
+def prepare_shipment():
     """Пройти согласование и подготовить документы к отгрузке."""
-    url = create()
+    url = create_order()
     day = {"date": DAY}
-    api(MANAGER, url + "reserve/", day)
-    api(BOOK, url + "approve-shipment/", day, 409)
-    pay = payment(url)
-    api(BOOK, pay, {})
-    api(BOOK, pay, {}, 409)
-    api(BOOK, url + "approve-shipment/", day, 409)
-    api(MANAGER, url + "sign-contract/", day)
-    api(BOOK, url + "approve-shipment/", day)
-    assert "contract" not in api(CLERK, url)
-    doc = api(CLERK, "shipments/", {"order": int(url.split("/")[1]), "date": DAY})
-    ship = f"shipments/{doc['id']}/"
-    api(CLERK, ship + "post/", day, 409)
-    api(CLERK, ship + "documents/", day)
-    return url, ship + "post/"
+    api(SALES_MANAGER, url + "reserve/", day)
+    api(ACCOUNTANT, url + "approve-shipment/", day, 409)
+    payment_url = create_payment_draft(url)
+    api(ACCOUNTANT, payment_url, {})
+    api(ACCOUNTANT, payment_url, {}, 409)
+    api(ACCOUNTANT, url + "approve-shipment/", day, 409)
+    api(SALES_MANAGER, url + "sign-contract/", day)
+    api(ACCOUNTANT, url + "approve-shipment/", day)
+    assert "contract" not in api(WAREHOUSE_CLERK, url)
+    document = api(
+        WAREHOUSE_CLERK, "shipments/", {"order": int(url.split("/")[1]), "date": DAY}
+    )
+    shipment_url = f"shipments/{document['id']}/"
+    api(WAREHOUSE_CLERK, shipment_url + "post/", day, 409)
+    api(WAREHOUSE_CLERK, shipment_url + "documents/", day)
+    return url, shipment_url + "post/"
 
 
-@pytest.mark.parametrize("name", ROLES)
+@pytest.mark.parametrize("name", ROLE_PERMISSIONS)
 def test_auth_roles(name):
     """Проверить авторизацию, повторное создание ролей и отзыв токена."""
     call_command("seed_demo_users")
@@ -122,61 +133,63 @@ def test_auth_roles(name):
         ("sales-orders", "orders"),
         ("payments", "payments"),
     ]:
-        api(name, resource + "/", status=200 if right in ROLES[name] else 403)
+        api(
+            name, resource + "/", status=200 if right in ROLE_PERMISSIONS[name] else 403
+        )
 
 
 def test_auth_roles_denials():
     """Проверить запреты команд и деактивацию пользователя."""
     for name, url in [
-        (MANAGER, "payments/"),
-        (BOOK, "shipments/"),
+        (SALES_MANAGER, "payments/"),
+        (ACCOUNTANT, "shipments/"),
         (DIRECTOR, "sales-orders/"),
-        (ADMIN, "sales-orders/1/recognize/"),
-        (CLERK, "products/"),
+        (ADMINISTRATOR, "sales-orders/1/recognize/"),
+        (WAREHOUSE_CLERK, "products/"),
     ]:
         api(name, url, {}, 403)
     data = {"username": "new", "password": PASSWORD}
-    user = api(ADMIN, "users/", dict(**data, role=MANAGER), 201)
-    api(ADMIN, f"users/{user['id']}/", {"is_active": False}, method="patch")
+    user = api(ADMINISTRATOR, "users/", dict(**data, role=SALES_MANAGER), 201)
+    api(ADMINISTRATOR, f"users/{user['id']}/", {"is_active": False}, method="patch")
     assert APIClient().post("/api/auth/login/", data).status_code == 401
 
 
 def test_reference_data():
     """Сверить начальные суммы и ограничения на раскрытие себестоимости."""
-    old = list(StockBalance.objects.order_by("pk").values())
+    initial_stock = list(StockBalance.objects.order_by("pk").values())
     call_command("seed_initial_balances")
-    assert old == list(StockBalance.objects.order_by("pk").values())
-    assert sum(r["quantity"] * r["cost"] for r in old) == 22000000
+    assert initial_stock == list(StockBalance.objects.order_by("pk").values())
+    assert sum(row["quantity"] * row["cost"] for row in initial_stock) == 22000000
     values = list(OpeningBalance.objects.values_list("amount", flat=True))
     assert (
         len(values) == 26
         and sum(values) == 0
-        and sum(max(x, 0) for x in values) == 164247330
+        and sum(max(amount, 0) for amount in values) == 164247330
     )
-    for name in (MANAGER, CLERK):
+    for name in (SALES_MANAGER, WAREHOUSE_CLERK):
         assert "cost" not in api(name, "stock-balances/")[0]
-    api(ADMIN, "products/", {"code": "ГП5", "name": "Проба"}, 201)
+    api(ADMINISTRATOR, "products/", {"code": "ГП5", "name": "Проба"}, 201)
 
 
 def test_sales_order_reservation():
     """Повтор, видимость, дефицит второй строки, снятие резерва."""
-    url = create()
-    other = create(5)
-    assert api(CLERK, "sales-orders/") == []
-    api(CLERK, url, status=404)
+    url = create_order()
+    other = create_order(5)
+    assert api(WAREHOUSE_CLERK, "sales-orders/") == []
+    api(WAREHOUSE_CLERK, url, status=404)
     api(
-        CLERK,
+        WAREHOUSE_CLERK,
         "shipments/",
         {"order": int(url.split("/")[1]), "date": "2027-01-01"},
         404,
     )
     day = {"date": DAY}
-    api(MANAGER, url + "reserve/", day)
-    api(MANAGER, url + "reserve/", day, 409)
-    api(MANAGER, other + "reserve/", day, 409)
-    rows = api(MANAGER, "stock-balances/")
-    assert [(r["quantity"], r["available"]) for r in rows[:2]] == [(5, 4), (6, 4)]
-    api(MANAGER, url + "release/", day)
+    api(SALES_MANAGER, url + "reserve/", day)
+    api(SALES_MANAGER, url + "reserve/", day, 409)
+    api(SALES_MANAGER, other + "reserve/", day, 409)
+    rows = api(SALES_MANAGER, "stock-balances/")
+    assert [(row["quantity"], row["available"]) for row in rows[:2]] == [(5, 4), (6, 4)]
+    api(SALES_MANAGER, url + "release/", day)
     assert not Reservation.objects.filter(status="active").exists()
 
 
@@ -186,14 +199,17 @@ def test_parallel(race):
     """Из двух несовместимых транзакций завершается только одна."""
     day = {"date": DAY}
     if race == "reservation":
-        calls = [(MANAGER, create(5) + "reserve/", day) for _ in range(2)]
+        calls = [(SALES_MANAGER, create_order(5) + "reserve/", day) for _ in range(2)]
     elif race == "advance_payment":
-        url = create()
-        api(MANAGER, url + "reserve/", day)
-        calls = [(BOOK, payment(url), {}), (MANAGER, url + "release/", day)]
+        url = create_order()
+        api(SALES_MANAGER, url + "reserve/", day)
+        calls = [
+            (ACCOUNTANT, create_payment_draft(url), {}),
+            (SALES_MANAGER, url + "release/", day),
+        ]
     else:
-        _, ship = packing()
-        calls = [(CLERK, ship, day)] * 2
+        _, shipment_url = prepare_shipment()
+        calls = [(WAREHOUSE_CLERK, shipment_url, day)] * 2
     gate = Barrier(2)
 
     def run(args):
@@ -213,28 +229,46 @@ def test_parallel(race):
         assert StockMovement.objects.count() == 2
 
 
-def test_variant_1_reports_shipment_approval_stock_movement_sales_recognition_final_payment_settlement():
-    """Сверить шесть оснований, остатки и формы с согласованным расчётом."""
+def test_stock_movement_after_shipment():
+    """Повторная отгрузка и повторная загрузка остатков не меняют списание."""
     assert api(DIRECTOR, "reports/balance/")["1600"] == 141244880
-    url, ship = packing()
+    url, shipment_url = prepare_shipment()
     day = {"date": DAY}
-    api(BOOK, url + "recognize/", day, 409)
-    api(CLERK, ship, day)
-    api(CLERK, ship, day, 409)
+    api(ACCOUNTANT, url + "recognize/", day, 409)
+    api(WAREHOUSE_CLERK, shipment_url, day)
+    api(WAREHOUSE_CLERK, shipment_url, day, 409)
     call_command("seed_initial_balances")
-    assert [r["quantity"] for r in api(BOOK, "stock-balances/")] == [4, 4, 20, 30]
-    assert sum(i.quantity * i.cost for i in StockMovement.objects.all()) == 1400000
-    api(BOOK, url + "recognize/", day)
-    api(BOOK, url + "recognize/", day, 409)
-    api(BOOK, url + "settle/", day, 409)
+    assert [row["quantity"] for row in api(ACCOUNTANT, "stock-balances/")] == [
+        4,
+        4,
+        20,
+        30,
+    ]
+    assert (
+        sum(
+            movement.quantity * movement.cost
+            for movement in StockMovement.objects.all()
+        )
+        == 1400000
+    )
+
+
+def test_sales_recognition_final_payment_and_settlement():
+    """Проверить даты, порядок учёта продажи и шесть проводок заказа."""
+    url, shipment_url = prepare_shipment()
+    day = {"date": DAY}
+    api(WAREHOUSE_CLERK, shipment_url, day)
+    api(ACCOUNTANT, url + "recognize/", day)
+    api(ACCOUNTANT, url + "recognize/", day, 409)
+    api(ACCOUNTANT, url + "settle/", day, 409)
     assert api(DIRECTOR, "reports/balance/")["1250"] == 32500000
-    api(BOOK, payment(url, "final", "2027-01-20"), {})
-    api(BOOK, url + "settle/", day, 409)
-    api(BOOK, url + "settle/", {"date": "2027-01-20"})
-    warehouse_view = api(CLERK, url)
+    api(ACCOUNTANT, create_payment_draft(url, "final", "2027-01-20"), {})
+    api(ACCOUNTANT, url + "settle/", day, 409)
+    api(ACCOUNTANT, url + "settle/", {"date": "2027-01-20"})
+    warehouse_view = api(WAREHOUSE_CLERK, url)
     assert warehouse_view["stage"] == "shipped" and warehouse_view["last_date"] == DAY
-    entries = api(BOOK, "accounting/entries/")
-    assert [(r["debit"], r["credit"], r["amount"]) for r in entries] == [
+    entries = api(ACCOUNTANT, "accounting/entries/")
+    assert [(row["debit"], row["credit"], row["amount"]) for row in entries] == [
         ("51", "62.1", 1300000),
         ("62.2", "90.1", 2600000),
         ("90.2", "43", 1400000),
@@ -242,101 +276,116 @@ def test_variant_1_reports_shipment_approval_stock_movement_sales_recognition_fi
         ("51", "62.2", 1300000),
         ("62.2", "62.1", 2600000),
     ]
-    assert all(r["source"] for r in entries)
+    assert all(row["source"] for row in entries)
+    statement_entries = api(DIRECTOR, "accounting/entries/?account=51")
+    assert [entry["step"] for entry in statement_entries] == [1, 5]
+    assert api(DIRECTOR, "accounting/entries/?order=0") == []
+
+
+def test_variant_1_reports():
+    """Сверить строки трёх отчётов с январским расчётом учебного варианта."""
+    call_command("seed_demo_sale")
     rows = api(DIRECTOR, "reports/osv/")
-    assert [
-        sum(r[k] for r in rows) for k in ("dt", "kt", "closing_dt", "closing_kt")
-    ] == [9668852, 9668852, 171216182, 171216182]
-    net = {r["code"]: r["closing_dt"] - r["closing_kt"] for r in rows}
-    assert [
-        net[k] for k in ("51", "43", "62.1", "62.2", "68.3", "90.1", "90.2", "90.3")
-    ] == [33800000, 20600000, -5610000, 24240000, -468852, -2600000, 1400000, 468852]
-    assert api(DIRECTOR, "reports/balance/") == dict(
-        zip(
-            ["1150", "1210", "1230", "1250", "1600", "1310", "1370", "1520", "1700"],
-            [
-                55398550,
-                32895630,
-                24250700,
-                33800000,
-                146344880,
-                10000000,
-                122810757,
-                13534123,
-                146344880,
-            ],
-            strict=True,
-        )
-    )
-    assert api(BOOK, "reports/p-and-l/") == dict(
-        zip(
-            ["2110", "2120", "2100", "2200", "2300", "2400"],
-            [2131148, 1400000, 731148, 731148, 731148, 731148],
-            strict=True,
-        )
-    )
-    assert not any(
-        api(BOOK, "reports/p-and-l/?start=2027-02-01&end=2027-02-28").values()
-    )
+    for column in ("dt", "kt"):
+        assert sum(row[column] for row in rows) == 9_668_852
+    for column in ("closing_dt", "closing_kt"):
+        assert sum(row[column] for row in rows) == 171_216_182
+
+    closing = {row["code"]: row["closing_dt"] - row["closing_kt"] for row in rows}
+    expected_balances = {
+        "51": 33_800_000,
+        "43": 20_600_000,
+        "62.1": -5_610_000,
+        "62.2": 24_240_000,
+        "68.3": -468_852,
+        "90.1": -2_600_000,
+        "90.2": 1_400_000,
+        "90.3": 468_852,
+    }
+    for code, amount in expected_balances.items():
+        assert closing[code] == amount, code
+    assert api(DIRECTOR, "reports/balance/") == {
+        "1150": 55_398_550,
+        "1210": 32_895_630,
+        "1230": 24_250_700,
+        "1250": 33_800_000,
+        "1600": 146_344_880,
+        "1310": 10_000_000,
+        "1370": 122_810_757,
+        "1520": 13_534_123,
+        "1700": 146_344_880,
+    }
+    assert api(ACCOUNTANT, "reports/p-and-l/") == {
+        "2110": 2_131_148,
+        "2120": 1_400_000,
+        "2100": 731_148,
+        "2200": 731_148,
+        "2300": 731_148,
+        "2400": 731_148,
+    }
+    february = api(ACCOUNTANT, "reports/p-and-l/?start=2027-02-01&end=2027-02-28")
+    assert all(value == 0 for value in february.values())
 
 
 def test_shipment_approval_requires_all_lines():
     """Без полного резерва запрещены в том числе разрешение и списание."""
-    url = create()
+    url = create_order()
     day = {"date": DAY}
-    api(MANAGER, url + "reserve/", day)
-    api(MANAGER, url + "sign-contract/", day)
-    api(MANAGER, url + "release/", day, 409)
-    pay = payment(url)
-    api(BOOK, pay, {})
+    api(SALES_MANAGER, url + "reserve/", day)
+    api(SALES_MANAGER, url + "sign-contract/", day)
+    api(SALES_MANAGER, url + "release/", day, 409)
+    payment_url = create_payment_draft(url)
+    api(ACCOUNTANT, payment_url, {})
     row = Reservation.objects.first()
     row.status = "released"
     row.save()
-    api(BOOK, url + "approve-shipment/", day, 409)
-    assert api(CLERK, "sales-orders/") == []
+    api(ACCOUNTANT, url + "approve-shipment/", day, 409)
+    assert api(WAREHOUSE_CLERK, "sales-orders/") == []
     row.status = "active"
     row.save()
-    api(BOOK, url + "approve-shipment/", day)
-    shipment = api(CLERK, "shipments/", {"order": int(url.split("/")[1]), "date": DAY})
+    api(ACCOUNTANT, url + "approve-shipment/", day)
+    shipment = api(
+        WAREHOUSE_CLERK, "shipments/", {"order": int(url.split("/")[1]), "date": DAY}
+    )
     path = f"shipments/{shipment['id']}/"
-    api(CLERK, path + "documents/", day)
+    api(WAREHOUSE_CLERK, path + "documents/", day)
     row.status = "released"
     row.save()
-    api(CLERK, path + "post/", day, 409)
+    api(WAREHOUSE_CLERK, path + "post/", day, 409)
     assert not StockMovement.objects.exists()
 
 
 def test_sales_order_draft_lock():
     """Проверить изменение строк, дефицит и запрет правки выпущенного заказа."""
-    url = create()
+    url = create_order()
     draft = {
         "customer": Customer.objects.get().pk,
         "warehouse": Warehouse.objects.get().pk,
         "date": DAY,
         "items": [{"product": Product.objects.get(code="ГП1").pk, "quantity": 6}],
     }
-    api(MANAGER, url, draft, 409, "put")
-    result = api(MANAGER, "sales-orders/", draft, 201)
+    api(SALES_MANAGER, url, draft, 409, "put")
+    result = api(SALES_MANAGER, "sales-orders/", draft, 201)
     assert result["missing"] == {"ГП1": 1}
     path = f"sales-orders/{result['id']}/"
-    api(MANAGER, path + "issue-documents/", {"date": DAY}, 409)
+    api(SALES_MANAGER, path + "issue-documents/", {"date": DAY}, 409)
     draft["items"][0]["quantity"] = 3
-    assert not api(MANAGER, path, draft, method="put")["missing"]
+    assert not api(SALES_MANAGER, path, draft, method="put")["missing"]
 
 
 def test_reports_carry_forward():
     """Убедиться, что прибыль переносится в баланс без оборотов в феврале."""
-    url, ship = packing()
-    api(CLERK, ship, {"date": DAY})
-    api(BOOK, url + "recognize/", {"date": DAY})
+    url, shipment_url = prepare_shipment()
+    api(WAREHOUSE_CLERK, shipment_url, {"date": DAY})
+    api(ACCOUNTANT, url + "recognize/", {"date": DAY})
     period = "?start=2027-02-01&end=2027-02-28"
-    assert api(BOOK, "reports/balance/" + period)["1370"] == 122810757
+    assert api(ACCOUNTANT, "reports/balance/" + period)["1370"] == 122810757
     rows = api(DIRECTOR, "reports/osv/" + period)
     assert all(
-        r["dt"] == r["kt"] == 0
-        and r["opening_dt"] == r["closing_dt"]
-        and r["opening_kt"] == r["closing_kt"]
-        for r in rows
+        row["dt"] == row["kt"] == 0
+        and row["opening_dt"] == row["closing_dt"]
+        and row["opening_kt"] == row["closing_kt"]
+        for row in rows
     )
 
 
@@ -344,10 +393,12 @@ def test_auth_roles_token_change():
     """Смена роли отзывает старый ключ доступа немедленно."""
     client = APIClient()
     data = client.post(
-        "/api/auth/login/", {"username": MANAGER, "password": PASSWORD}
+        "/api/auth/login/", {"username": SALES_MANAGER, "password": PASSWORD}
     ).json()
     client.credentials(HTTP_AUTHORIZATION="Token " + data["token"])
-    api(ADMIN, f"users/{data['id']}/", {"role": CLERK}, method="patch")
+    api(
+        ADMINISTRATOR, f"users/{data['id']}/", {"role": WAREHOUSE_CLERK}, method="patch"
+    )
     assert client.get("/api/auth/me/").status_code == 401
 
 
@@ -367,11 +418,11 @@ def test_demo_sale_repeat():
 
 def test_demo_sale_preserves_existing_work():
     """Загрузка не продолжает начатую пользователем сделку."""
-    create()
-    orders = api(MANAGER, "sales-orders/")
+    create_order()
+    orders = api(SALES_MANAGER, "sales-orders/")
     call_command("seed_demo_sale")
-    assert api(MANAGER, "sales-orders/") == orders
-    assert api(BOOK, "accounting/entries/") == []
+    assert api(SALES_MANAGER, "sales-orders/") == orders
+    assert api(ACCOUNTANT, "accounting/entries/") == []
 
 
 def test_demo_sale_rollback():
@@ -381,14 +432,30 @@ def test_demo_sale_rollback():
     StockBalance.objects.filter(product__code="ГП2").update(quantity=1)
     with pytest.raises(CommandError, match="Не хватает"):
         call_command("seed_demo_sale")
-    assert not api(MANAGER, "sales-orders/")
-    assert not api(BOOK, "bank-statements/")
+    assert not api(SALES_MANAGER, "sales-orders/")
+    assert not api(ACCOUNTANT, "bank-statements/")
 
 
 def test_demo_sale_preserves_statement():
     """Одна введённая выписка исключает автоматическое проведение продажи."""
-    statement = api(BOOK, "bank-statements/", {"number": "БВ-01", "date": DAY}, 201)
+    statement = api(
+        ACCOUNTANT, "bank-statements/", {"number": "БВ-01", "date": DAY}, 201
+    )
     call_command("seed_demo_sale")
-    assert api(BOOK, "bank-statements/") == [statement]
-    assert not api(BOOK, "sales-orders/")
-    assert not api(BOOK, "accounting/entries/")
+    assert api(ACCOUNTANT, "bank-statements/") == [statement]
+    assert not api(ACCOUNTANT, "sales-orders/")
+    assert not api(ACCOUNTANT, "accounting/entries/")
+
+
+def test_missing_record_is_not_a_collection():
+    """Номер 0 в адресе карточки не должен возвращать весь список."""
+    api(SALES_MANAGER, "customers/0/", status=404)
+    api(SALES_MANAGER, "sales-orders/0/", status=404)
+    api(ADMINISTRATOR, "users/0/", status=404)
+    api(ACCOUNTANT, "payments/0/post/", {}, status=404)
+
+
+def test_login_requires_an_object():
+    """Неверная структура запроса должна дать ошибку валидации."""
+    response = APIClient().post("/api/auth/login/", ["invalid"], format="json")
+    assert response.status_code == 400

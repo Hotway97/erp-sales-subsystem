@@ -1,66 +1,65 @@
-# ---- Python / Django ----
-__pycache__/
-*.py[cod]
-*.pyo
-*.pyd
-.python-version
+# Локальные материалы курсовой и архив для сдачи
+/docs/
+/DEFENSE.md
+/Alekseev-ERP-variant-1.zip
+
+# Инструкции, настройки и индексы ИИ-ассистентов
+AGENTS.md
+.codex/
+.kilo/
+.kilocode/
+.serena/
+.claude/
+.cursor/
+.agents/
+.aider*/
+.continue/
+.windsurf/
+.gemini/
+.copilot/
+
+# Окружение и пароли
+.env
+.env.*
+!.env.example
 .venv/
 venv/
 env/
+.python-version
+
+# Python, Django и тесты
+__pycache__/
+*.py[cod]
 *.egg-info/
+*.db
+*.sqlite3
+.importlinter*
+.ipynb_checkpoints/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 .coverage
 htmlcov/
-.importlinter*
-
-# Database: PostgreSQL only (no SQLite)
-# SQLite files ignored only as a safety net; the project must never use them
-*.sqlite3
-*.db
-db.sqlite3
-
-# Django
 media/
 staticfiles/
 local_settings.py
 
-# ---- Node / React ----
+# Node.js и Vite
 node_modules/
 dist/
 build/
 coverage/
 .vite/
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
 
-# ---- Environment & secrets ----
-.env
-.env.*
-!.env.example
-
-# ---- Docker ----
+# Локальные настройки инструментов
 docker-compose.override.yml
 .docker/
-
-# ---- IDE / OS ----
 .idea/
 .vscode/
+.DS_Store
 *.swp
 *.swo
-.DS_Store
-Thumbs.db
-
-# ---- Codex / Kilo agent tooling (local, not part of deliverable) ----
-.codex/
-.kilo/
-
-# ---- Misc / temp ----
-.ipynb_checkpoints/
 *.tmp
-~$*
 *.bak
+~$*
