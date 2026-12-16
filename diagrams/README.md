@@ -7,9 +7,9 @@
 - `er/` — ER-диаграмма (исходник + изображение).
 - `screenshots/` — скриншоты работающей ERP-системы для пояснительной записки.
 
-Источник диаграмм: `docs/Алексеев_Диаграммы КР (1).drawio` (страницы «Диаграмма деятельности» и «ER-диаграмма») и `docs/Алексеев_КР_вариант_1_итог.xlsx`.
+Целевые [ER-схема](../docs/analysis/domain-model.md) и [диаграмма последовательности](../docs/analysis/business-process.md) находятся в аналитике в формате Mermaid. В записке использованы [процесс](business-process/activity.png), [последовательность](sequence/process.png) и [логическая ER](er/model.png). Рядом расположены исходники Mermaid с расширением .mmd.
 
-Выгружено из Excel:
+Учебные эскизы из `docs/Алексеев_КР_вариант_1_итог.xlsx` и `docs/Алексеев_Диаграммы КР (1).drawio`:
 
 - [`sequence/sequence-diagram.png`](sequence/sequence-diagram.png) — диаграмма последовательности (лист «Алгоритм»).
 - [`er/er-diagram.png`](er/er-diagram.png) — ER-диаграмма (лист «ER диаграмма»).

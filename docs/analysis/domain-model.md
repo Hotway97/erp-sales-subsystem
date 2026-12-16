@@ -1,139 +1,84 @@
-# Модель данных (ER-диаграмма)
+# Модель данных ERP варианта 1
 
-Источник: `docs/Алексеев_Диаграммы КР (1).drawio` (страница «ER-диаграмма») и `docs/Алексеев_КР_вариант_1_итог.xlsx` (лист «ER диаграмма»).
-Изображение выгружено в [`diagrams/er/er-diagram.png`](../../diagrams/er/er-diagram.png).
+Учебный эскиз из Excel и Draw.io сохранён как исходный материал. Следующая логическая ER-схема задаёт целевую модель для миграций PostgreSQL. Связи с пользователями показаны для действий, которые меняют состояние процесса. Django создаёт также служебные таблицы групп, разрешений и аутентификации.
 
-## Сущности и атрибуты
+```mermaid
+erDiagram
+    ROLE ||--o{ USER : assigned_to
+    ROLE }o--o{ PERMISSION : grants
+    USER ||--o{ SALES_ORDER : creates
+    USER o|--o{ CONTRACT : records_signature
+    USER ||--o{ RESERVATION : allocates
+    USER ||--o{ SHIPMENT_APPROVAL : approves
+    USER ||--o{ SHIPMENT : prepares
+    USER o|--o{ SHIPMENT : posts
+    USER ||--o{ PAYMENT : creates
+    USER o|--o{ PAYMENT : posts
+    USER ||--o{ SALES_RECOGNITION : posts
+    USER ||--o{ SETTLEMENT : posts
 
-### Справочники
+    WAREHOUSE ||--o{ SALES_ORDER : serves
+    CUSTOMER ||--o{ SALES_ORDER : places
+    SALES_ORDER ||--o{ ORDER_ITEM : contains
+    PRODUCT ||--o{ ORDER_ITEM : specifies
+    SALES_ORDER o|--o| CONTRACT : has
+    CONTRACT ||--o| INVOICE : bills_advance
+    SALES_ORDER ||--o| SHIPMENT_APPROVAL : requires
 
-**customers — Клиент**
-- `client_id` PK
-- `name`
-- `inn`
+    PRODUCT ||--o{ STOCK_BALANCE : stored_as
+    WAREHOUSE ||--o{ STOCK_BALANCE : holds
+    STOCK_BALANCE ||--o{ RESERVATION : allocates
+    ORDER_ITEM ||--o| RESERVATION : reserves
+    SALES_ORDER ||--o| SHIPMENT : fulfills
+    SHIPMENT ||--o{ SHIPMENT_ITEM : contains
+    RESERVATION ||--o| SHIPMENT_ITEM : consumed_by
+    SHIPMENT ||--o{ SHIPMENT_DOCUMENT : includes
+    SHIPMENT_ITEM ||--o| STOCK_MOVEMENT : generates
+    STOCK_BALANCE ||--o{ STOCK_MOVEMENT : changes
 
-**products — Продукция**
-- `product_id` PK
-- `name`
-- `unit`
+    BANK_STATEMENT ||--o{ PAYMENT : confirms
+    SALES_ORDER ||--o{ PAYMENT : receives
+    SHIPMENT ||--o| SALES_RECOGNITION : supports
+    PAYMENT ||--o| SETTLEMENT : final_payment
+    SALES_RECOGNITION ||--o| SETTLEMENT : accounted_sale
+    SALES_ORDER ||--o{ ACCOUNTING_ENTRY : tracks
+    PAYMENT o|--o| ACCOUNTING_ENTRY : posts
+    SALES_RECOGNITION o|--|{ ACCOUNTING_ENTRY : posts
+    SETTLEMENT o|--o| ACCOUNTING_ENTRY : posts
+    ACCOUNT ||--o{ ACCOUNTING_ENTRY : debit
+    ACCOUNT ||--o{ ACCOUNTING_ENTRY : credit
+    ACCOUNT ||--o{ OPENING_BALANCE : opens
+```
 
-**warehouses — Склад**
-- `warehouse_id` PK
-- `name`
+## Атрибуты и ограничения
 
-**accounts — Счёт учёта**
-- `account_id` PK
-- `code`
-- `name`
-
-### Документы продажи
-
-**sales_orders — Заказ продаж**
-- `order_id` PK
-- `client_id` FK
-- `number`, `order_date`, `delivery_method`, `status`, `total_amount`
-
-**order_items — Строка заказа**
-- `order_line_id` PK
-- `order_id` FK, `product_id` FK
-- `quantity`, `sale_price` (NULL)
-
-**contracts — Договор**
-- `contract_id` PK
-- `order_id` FK
-- `number`, `contract_date`, `amount`
-
-**invoices — Счёт на оплату**
-- `invoice_id` PK
-- `contract_id` FK
-- `number`, `amount`, `prepayment_percent`
-
-### Склад и отгрузка
-
-**stock_balances — Остаток продукции**
-- `stock_id` PK
-- `product_id` FK, `warehouse_id` FK
-- `quantity`, `unit_cost`
-
-**reservations — Резерв продукции**
-- `reservation_id` PK
-- `order_line_id` FK
-- `quantity`, `status`
-
-**shipments — Отгрузка заказа**
-- `shipment_id` PK
-- `order_id` FK UNIQUE
-- `shipment_date`, `status`
-
-**shipment_documents — Документ отгрузки**
-- `document_id` PK
-- `shipment_id` FK
-- `document_type`, `document_number`
-
-### Деньги и учёт
-
-**payments — Поступление денег**
-- `payment_id` PK
-- `order_id` FK, `statement_id` FK
-- `amount`, `payment_type`
-
-**bank_statements — Банковская выписка**
-- `statement_id` PK
-- `number`, `statement_date`
-
-**journal_entries — Бухгалтерская проводка**
-- `entry_id` PK
-- `order_id` FK, `debit_account_id` FK, `credit_account_id` FK
-- `amount`, `entry_date`
-
-## Связи
-
-| Связь | Кардинальность |
+| Модель / Django-приложение | Поля и связи, определяющие поведение |
 |---|---|
-| sales_orders → customers | N : 1 |
-| sales_orders → contracts | 1 : N |
-| sales_orders → order_items | 1 : N |
-| sales_orders → shipments | 1 : 0..1 |
-| sales_orders → payments | 1 : N |
-| sales_orders → journal_entries | 1 : N |
-| contracts → invoices | 1 : N |
-| order_items → products | N : 1 |
-| order_items → reservations | 1 : N |
-| products → stock_balances | 1 : N |
-| stock_balances → warehouses | N : 1 |
-| shipments → shipment_documents | 1 : N |
-| payments → bank_statements | N : 1 |
-| journal_entries → accounts (дебет) | N : 1 |
-| journal_entries → accounts (кредит) | N : 1 |
+| `User`, группа и разрешение / `accounts` | Стандартная учётная запись Django и группы. Сервис назначения обеспечивает одну рабочую группу на пользователя. Авторы хранятся по FK. Деактивация или смена роли сохраняют историю. |
+| `Customer`, `Product`, `Warehouse`, `Account` / `catalog` | Клиент с именем и ИНН при наличии, продукция с кодом и единицей измерения, склад с кодом, счёт со строковым кодом и типом. Уникальные коды. |
+| `SalesOrder`, `OrderItem` / `sales` | Клиент, автор, номер, дата, сумма, самовывоз, статус, необязательная уникальная ссылка на договор. Строка хранит продукт и целое положительное количество, цена продажи необязательна. Сумма 2 600 000 руб. задана на уровне сделки, отдельные цены ГП1 и ГП2 отсутствуют в источнике. |
+| `Contract`, `Invoice` / `catalog` | По одному договору на заказ и счёту на предоплату на договор. Команда выпуска атомарно создаёт документы и привязывает договор к заказу. Номера и даты, сумма договора, ставка предоплаты и рассчитанная сумма счёта. В договоре фиксируются дата и автор отметки о подписи. Формирование выполняет команда продаж. |
+| `StockBalance`, `Reservation` / `sales` | Остаток с уникальной парой «продукт и склад», количеством и себестоимостью единицы. Резерв привязан к этой паре и строке заказа, хранит количество, статус и автора. Один текущий резерв на строку, при освобождении статус меняется. Доступно = физический остаток − активные резервы. |
+| `ShipmentApproval` / `sales` | Одно разрешение на заказ с датой и бухгалтером. При выдаче проверяются активный резерв, подписанный договор и проведённый аванс в нужной сумме. |
+| `Shipment`, `ShipmentItem`, `ShipmentDocument` / `warehouse` | Одна отгрузка на заказ. Количество и зафиксированная себестоимость по каждой отгруженной строке резерва. Комплект из пяти типов документов, уникальная пара «отгрузка и тип». Фиксируются автор подготовки и кладовщик, проведший отгрузку. |
+| `StockMovement` / `warehouse` | Один расход по каждой проведённой строке отгрузки. Ссылка на складской остаток, дата, количество, себестоимость единицы. Списание, расход и закрытие резерва выполняются атомарно. |
+| `BankStatement`, `Payment` / `accounting` | Выписка с номером и датой. Платёж имеет заказ, выписку, вид (аванс или остаток), сумму, дату операции, статус и автора. Исполнитель и время проведения появляются при проведении. Для сценария по одному платежу каждого вида на заказ. |
+| `SalesRecognition`, `Settlement` / `accounting` | Один документ учёта продажи на проведённую отгрузку после проверки договора и пакета. Одна операция № 6 на учтённую продажу, со ссылкой на её окончательный платёж. В обоих документах фиксируются дата и исполнитель. |
+| `AccountingEntry` / `accounting` | Заказ, дата, номер операции варианта, Дт, Кт, сумма. Ровно одна ссылка на основание из трёх: платёж (№ 1, 5), документ учёта продажи (№ 2–4), операция № 6 (№ 6). Уникальность пары «заказ и номер операции», согласованность основания с заказом и типом операции проверяется на сервере. |
+| `OpeningBalance` / `accounting` | Начальное сальдо со знаком по счёту и дате. Уникальная пара «счёт и дата». Отчёты рассчитываются из начальных сальдо и проведённых записей. |
 
-## Расширение для реализации ERP (дополнительно к ER)
+Связь `SalesOrder → Contract` хранится в заказе. Миграции `catalog` применяются до `sales`, затем применяются миграции `warehouse` и `accounting` по мере появления связанных моделей. Подробности зависимостей сервисов — в [проектном решении](../design/solution.md).
 
-ER-диаграмма покрывает ядро процесса продаж. Для реализации по плану `docs/plan.md` добавляются сущности авторизации и отчётности:
+## Начальные данные на 01.01.2027
 
-- **users / roles** — пользователи и роли (менеджер, кладовщик, бухгалтер, администратор) и права доступа.
-- **opening_balances** — начальные остатки 01.01.2027 по счетам.
-- **report_snapshot** — при необходимости сохранённые ОСВ/баланс/ОФР на дату.
+Источник — листы «Начальные остатки» и «ОСВ проводки» итоговой книги. Справочник счетов заполняется по всем строкам плана счетов эталонной ОСВ, включая счета с нулевым сальдо. В частности, счёт 68.2 необходим для расчёта кредиторской задолженности.
 
-Эти сущности не дублируют ER-диаграмму, а дополняют её до полной системы.
+| Продукция на складе ГП | Количество, шт. | Себестоимость единицы, руб. | Всего, руб. |
+|---|---:|---:|---:|
+| ГП1 | 5 | 500 000 | 2 500 000 |
+| ГП2 | 6 | 450 000 | 2 700 000 |
+| ГП3 | 20 | 360 000 | 7 200 000 |
+| ГП4 | 30 | 320 000 | 9 600 000 |
+| **Итого по счёту 43** | | | **22 000 000** |
 
-## Начальные остатки (01.01.2027)
-
-Ключевые сальдо из `docs/Алексеев_КР_вариант_1_итог.xlsx`:
-
-| Счёт | Наименование | Сальдо, руб. |
-|---|---|---:|
-| 01 | Основные средства | 78 401 000 |
-| 02 | Амортизация основных средств | −23 002 450 |
-| 10 | Материалы | 8 865 630 |
-| 20 | Основное производство | 3 430 000 |
-| 43 | Готовая продукция | 22 000 000 |
-| 51 | Расчётные счета | 31 200 000 |
-| 60.1 | Авансы выданные | 10 700 |
-| 60.2 | Расчёты с поставщиками | −208 145 |
-| 62.1 | Авансы полученные | −1 710 000 |
-| 62.2 | Расчёты с покупателями | 20 340 000 |
-| 68.2 | НДФЛ | −650 000 |
-| 69 | Расчёты по соцстрахованию | −1 597 126 |
-| 70 | Расчёты с персоналом | −5 000 000 |
-| 80 | Уставный капитал | −10 000 000 |
-| 84 | Нераспределённая прибыль | −122 079 609 |
+В январский оборот входят только движения от документов продажи. Начальные сальдо загружаются отдельно. После отгрузки складские количества составляют 4, 4, 20 и 30 шт., стоимость оставшейся ГП — 20 600 000 руб. Аналитика новых проводок по счёту 62 доступна через связанный заказ, клиента и договор. Начальные остатки для отчётности загружаются в разрезе счетов.
