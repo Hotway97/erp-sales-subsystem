@@ -1,6 +1,20 @@
 # Локальные материалы курсовой и архив для сдачи
-/docs/
-/diagrams/
+/docs/*
+!/docs/KR_PSURiVP_AlekseevII_aktualny.docx
+!/docs/KR_PSURiVP_AlekseevII_aktualny.pdf
+!/docs/Алексеев_Диаграммы КР (1).drawio
+!/docs/сканы Титул КР АЛексеев.pdf
+!/docs/report/
+/docs/report/*
+!/docs/report/README.md
+!/docs/report/report.html
+!/docs/report/variant-1.pdf
+/diagrams/*
+!/diagrams/README.md
+!/diagrams/sales.drawio
+!/diagrams/*/
+/diagrams/*/*
+!/diagrams/*/*.png
 /DEFENSE.md
 /Alekseev-ERP-variant-1.zip
 
