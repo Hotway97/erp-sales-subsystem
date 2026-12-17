@@ -6,6 +6,7 @@ from pathlib import Path
 from apps.accounting.models import OpeningBalance
 from apps.catalog.models import Account, Customer, Product, Warehouse
 from apps.sales.models import StockBalance
+from apps.sales.services import OPENING_DATE
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
@@ -37,5 +38,5 @@ class Command(BaseCommand):
                     code=code, defaults={"name": name, "kind": kind}
                 )
                 OpeningBalance.objects.get_or_create(
-                    account=account, date="2027-01-01", defaults={"amount": int(amount)}
+                    account=account, date=OPENING_DATE, defaults={"amount": int(amount)}
                 )

@@ -1,6 +1,6 @@
 """Формирование ответов API с учётом доступных роли полей."""
 
-from apps.accounts.access import ACCOUNTANT, DIRECTOR, WAREHOUSE_CLERK
+from apps.accounts.access import ACCOUNTANT, DIRECTOR, WAREHOUSE_CLERK, display_role
 from apps.sales import services as sales
 
 
@@ -15,8 +15,10 @@ def payment_data(payment):
         "kind": payment.kind,
         "amount": payment.amount,
         "author": payment.author.username,
+        "author_role": display_role(payment.author),
         "posted": payment.posted_at,
         "posted_by": payment.posted_by.username if payment.posted_by else None,
+        "posted_by_role": display_role(payment.posted_by),
     }
 
 
@@ -26,9 +28,11 @@ def shipment_data(shipment, include_cost):
         "id": shipment.pk,
         "order": shipment.order_id,
         "author": shipment.author.username,
+        "author_role": display_role(shipment.author),
         "date": shipment.date,
         "posted": shipment.posted_on,
         "posted_by": shipment.posted_by.username if shipment.posted_by else None,
+        "posted_by_role": display_role(shipment.posted_by),
         "documents": list(
             shipment.documents.order_by("id").values("kind", "number", "date")
         ),
@@ -55,6 +59,7 @@ def order_card(order, user_role):
         "id": order.pk,
         "date": order.date,
         "last_date": order.last_date,
+        "planned_pickup": order.planned_pickup,
         "stage": order.stage,
         "customer": order.customer.name,
         "warehouse": order.warehouse.name,
@@ -63,6 +68,7 @@ def order_card(order, user_role):
                 "product": item.product_id,
                 "code": item.product.code,
                 "quantity": item.quantity,
+                "unit_price": item.unit_price,
             }
             for item in order.items.select_related("product").order_by("id")
         ],
@@ -71,6 +77,7 @@ def order_card(order, user_role):
         result["approval"] = {
             "date": order.approval.date,
             "author": order.approval.author.username,
+            "author_role": display_role(order.approval.author),
         }
     can_view_shipment = user_role in (WAREHOUSE_CLERK, DIRECTOR)
     if user_role == ACCOUNTANT and shipment:
@@ -83,6 +90,7 @@ def order_card(order, user_role):
         return result
     result.update(
         author=order.author.username,
+        author_role=display_role(order.author),
         amount=order.amount,
         customer_id=order.customer_id,
         warehouse_id=order.warehouse_id,
@@ -96,6 +104,7 @@ def order_card(order, user_role):
             "date": contract.date,
             "signed": contract.signed_on,
             "signed_by": contract.signed_by.username if contract.signed_by else None,
+            "signed_by_role": display_role(contract.signed_by),
             "invoice": contract.invoice.number,
             "advance": contract.invoice.amount,
         }

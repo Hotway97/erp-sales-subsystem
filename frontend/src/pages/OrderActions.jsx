@@ -1,5 +1,6 @@
 import React from "react";
 import { api } from "../api/client";
+import { date } from "../store/data";
 
 /** Выбрать действия менеджера по этапу заказа и подписи покупателя. */
 function salesActions(order, command) {
@@ -7,7 +8,9 @@ function salesActions(order, command) {
     case "draft":
       return (
         <>
-          <a href={`#orders/${order.id}/edit`}>Изменить</a>
+          <a className="primary secondary" href={`#orders/${order.id}/edit`}>
+            Изменить заказ
+          </a>
           {command("Выпустить договор и счёт", "issue-documents")}
         </>
       );
@@ -41,7 +44,7 @@ function accountingActions(order, command) {
     case "shipped":
       return command("Учесть продажу", "recognize");
     case "recognized":
-      return <p>Укажите дату окончательного платежа.</p>;
+      return null;
     case "paid":
       return command("Провести операцию № 6", "settle");
     default:
@@ -61,10 +64,9 @@ function warehouseActions(order, button) {
   return button("Провести отгрузку", shipmentPath + "post/");
 }
 
-/** Передать выбранную дату в команду текущего отдела. Сервер повторно проверит права. */
-export function OrderActions({ order, user, run, day, setDay }) {
-  const invalidDate = !day || day < order.last_date;
-
+/** Показать команды текущего отдела с общей датой проведения. */
+export function OrderActions({ order, user, run, day }) {
+  const invalidDate = day < order.last_date;
   /** Отправить одну операцию через API при нажатии на кнопку. */
   function button(label, path) {
     return (
@@ -91,21 +93,12 @@ export function OrderActions({ order, user, run, day, setDay }) {
 
   return (
     <section>
-      <div className="fields">
-        <label>
-          Дата операции
-          <input
-            type="date"
-            min={order.last_date}
-            value={day}
-            onChange={(event) => setDay(event.target.value)}
-          />
-        </label>
-        {invalidDate && (
-          <p role="status">Выберите дату не раньше {order.last_date}.</p>
-        )}
-        {actions}
-      </div>
+      <div className="fields">{actions}</div>
+      {invalidDate && (
+        <p role="status">
+          Следующая операция доступна с {date(order.last_date)}.
+        </p>
+      )}
     </section>
   );
 }

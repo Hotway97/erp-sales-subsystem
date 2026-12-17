@@ -13,6 +13,7 @@ class SalesOrder(models.Model):
     contract = models.OneToOneField(Contract, models.PROTECT, null=True)
     date = models.DateField()
     last_date = models.DateField()
+    planned_pickup = models.DateField(null=True, blank=True)
     amount = models.PositiveBigIntegerField(default=2600000)
     stage = models.CharField(max_length=20, default="draft")
 
@@ -21,6 +22,7 @@ class OrderItem(models.Model):
     order = models.ForeignKey(SalesOrder, models.CASCADE, related_name="items")
     product = models.ForeignKey(Product, models.PROTECT)
     quantity = models.PositiveIntegerField()
+    unit_price = models.PositiveBigIntegerField(null=True, blank=True)
 
     class Meta:
         constraints = [

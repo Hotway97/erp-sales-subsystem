@@ -1,10 +1,11 @@
 """Приёмочные сценарии на отдельной PostgreSQL, включая независимые подключения."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from threading import Barrier
 
 import pytest
-from apps.accounting.models import OpeningBalance
+from apps.accounting.models import OpeningBalance, Payment
 from apps.accounts.access import (
     ACCOUNTANT,
     ADMINISTRATOR,
@@ -19,6 +20,7 @@ from apps.warehouse.models import StockMovement
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connections
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
@@ -29,6 +31,7 @@ PASSWORD = "local-test-password"
 @pytest.fixture(autouse=True)
 def seed(settings, monkeypatch):
     """Подготовить контрольный набор без паролей из локального окружения."""
+    monkeypatch.setattr(timezone, "localdate", lambda: date.fromisoformat(DAY))
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
     for name in ROLE_PERMISSIONS:
         monkeypatch.setenv(name.upper() + "_PASSWORD", PASSWORD)
@@ -50,8 +53,15 @@ def api(name, url, data=None, status=200, method=None):
 def create_order(second_quantity=2):
     """Оформить заказ с договором до распределения запаса."""
     lines = [
-        {"product": Product.objects.get(code=code).pk, "quantity": quantity}
-        for code, quantity in [("ГП1", 1), ("ГП2", second_quantity)]
+        {
+            "product": Product.objects.get(code=code).pk,
+            "quantity": quantity,
+            "unit_price": price,
+        }
+        for code, quantity, price in [
+            ("ГП1", 1, 2600000 - second_quantity * 100000),
+            ("ГП2", second_quantity, 100000),
+        ]
     ]
     order = api(
         SALES_MANAGER,
@@ -180,7 +190,7 @@ def test_sales_order_reservation():
     api(
         WAREHOUSE_CLERK,
         "shipments/",
-        {"order": int(url.split("/")[1]), "date": "2027-01-01"},
+        {"order": int(url.split("/")[1]), "date": DAY},
         404,
     )
     day = {"date": DAY}
@@ -253,7 +263,7 @@ def test_stock_movement_after_shipment():
     )
 
 
-def test_sales_recognition_final_payment_and_settlement():
+def test_sales_recognition_final_payment_and_settlement(monkeypatch):
     """Проверить даты, порядок учёта продажи и шесть проводок заказа."""
     url, shipment_url = prepare_shipment()
     day = {"date": DAY}
@@ -262,8 +272,9 @@ def test_sales_recognition_final_payment_and_settlement():
     api(ACCOUNTANT, url + "recognize/", day, 409)
     api(ACCOUNTANT, url + "settle/", day, 409)
     assert api(DIRECTOR, "reports/balance/")["1250"] == 32500000
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2027, 1, 20))
     api(ACCOUNTANT, create_payment_draft(url, "final", "2027-01-20"), {})
-    api(ACCOUNTANT, url + "settle/", day, 409)
+    api(ACCOUNTANT, url + "settle/", day, 400)
     api(ACCOUNTANT, url + "settle/", {"date": "2027-01-20"})
     warehouse_view = api(WAREHOUSE_CLERK, url)
     assert warehouse_view["stage"] == "shipped" and warehouse_view["last_date"] == DAY
@@ -362,7 +373,13 @@ def test_sales_order_draft_lock():
         "customer": Customer.objects.get().pk,
         "warehouse": Warehouse.objects.get().pk,
         "date": DAY,
-        "items": [{"product": Product.objects.get(code="ГП1").pk, "quantity": 6}],
+        "items": [
+            {
+                "product": Product.objects.get(code="ГП1").pk,
+                "quantity": 6,
+                "unit_price": 100000,
+            }
+        ],
     }
     api(SALES_MANAGER, url, draft, 409, "put")
     result = api(SALES_MANAGER, "sales-orders/", draft, 201)
@@ -459,3 +476,116 @@ def test_login_requires_an_object():
     """Неверная структура запроса должна дать ошибку валидации."""
     response = APIClient().post("/api/auth/login/", ["invalid"], format="json")
     assert response.status_code == 400
+
+
+def test_production_receipt_and_accounting():
+    """Приход меняет склад и ОСВ только при допустимых остатках и правах."""
+    product = Product.objects.get(code="ГП1")
+    warehouse = Warehouse.objects.get()
+    payload = {
+        "product": product.pk,
+        "warehouse": warehouse.pk,
+        "quantity": 2,
+        "date": DAY,
+    }
+    api(SALES_MANAGER, "production-receipts/", payload, 403)
+    api(WAREHOUSE_CLERK, "production-receipts/", payload, 201)
+    stock = StockBalance.objects.get(product=product, warehouse=warehouse)
+    assert stock.quantity == 7
+    rows = {row["code"]: row for row in api(ACCOUNTANT, "reports/osv/")}
+    assert rows["43"]["dt"] == rows["20"]["kt"] == 1000000
+    entries = api(ACCOUNTANT, "accounting/entries/?account=43")
+    assert any(row["order"] is None and row["amount"] == 1000000 for row in entries)
+    api(WAREHOUSE_CLERK, "production-receipts/", {**payload, "quantity": 100}, 409)
+    stock.refresh_from_db()
+    assert stock.quantity == 7
+
+
+def test_order_prices_are_required_and_determine_amount():
+    """Сумма заказа зависит от цен и количества, пустая цена не принимается."""
+    product = Product.objects.get(code="ГП1")
+    payload = {
+        "customer": Customer.objects.get().pk,
+        "warehouse": Warehouse.objects.get().pk,
+        "date": DAY,
+        "items": [{"product": product.pk, "quantity": 2}],
+    }
+    api(SALES_MANAGER, "sales-orders/", payload, 400)
+    payload["items"][0]["unit_price"] = 610001
+    order = api(SALES_MANAGER, "sales-orders/", payload, 201)
+    assert order["amount"] == 1220002
+    assert order["items"][0]["unit_price"] == 610001
+
+
+def test_registration_before_opening_and_pickup_plan(monkeypatch):
+    """Декабрьская заявка не меняет сальдо и не проводит будущую отгрузку."""
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 12, 17))
+    assert api(SALES_MANAGER, "calendar/") == {
+        "today": "2026-12-17",
+        "opening": "2027-01-01",
+        "working": "2027-01-01",
+    }
+    product = Product.objects.get(code="ГП1")
+    payload = {
+        "customer": Customer.objects.get().pk,
+        "warehouse": Warehouse.objects.get().pk,
+        "items": [{"product": product.pk, "quantity": 1, "unit_price": 500000}],
+        "planned_pickup": "2027-02-10",
+    }
+    for day in ("2026-12-16", "2027-02-10"):
+        api(SALES_MANAGER, "sales-orders/", dict(payload, date=day), 400)
+    api(SALES_MANAGER, "sales-orders/", dict(payload, planned_pickup="2026-12-16"), 400)
+    order = api(SALES_MANAGER, "sales-orders/", payload, 201)
+    assert order["date"] == order["last_date"] == "2026-12-17"
+    assert order["planned_pickup"] == "2027-02-10"
+    url = f"sales-orders/{order['id']}/"
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 12, 18))
+    assert api(SALES_MANAGER, url, payload, method="put")["date"] == "2026-12-17"
+    for day in ("2026-12-18", "2027-02-10"):
+        api(SALES_MANAGER, url + "issue-documents/", {"date": day}, 400)
+    assert (
+        api(SALES_MANAGER, url + "issue-documents/", {})["contract"]["date"]
+        == "2027-01-01"
+    )
+    assert not api(ACCOUNTANT, "accounting/entries/")
+    assert not StockMovement.objects.exists()
+    assert set(OpeningBalance.objects.values_list("date", flat=True)) == {
+        date(2027, 1, 1)
+    }
+    api(ACCOUNTANT, "reports/osv/?start=2026-12-17&end=2026-12-31", status=400)
+    assert api(ACCOUNTANT, "reports/balance/?end=2027-01-31")["1600"] == 141244880
+
+
+def test_bank_date_and_working_day(monkeypatch):
+    """Учесть выписку её датой, сохранив хронологию и рабочий день склада."""
+    url = create_order()
+    api(SALES_MANAGER, url + "reserve/", {})
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2027, 1, 15))
+    api(ACCOUNTANT, "bank-statements/", {"number": "БВ", "date": "2027-01-16"}, 400)
+    payment = create_payment_draft(url, day="2027-01-13")
+    api(ACCOUNTANT, payment, {})
+    assert api(DIRECTOR, "accounting/entries/")[0]["date"] == "2027-01-13"
+    assert (
+        api(SALES_MANAGER, url + "sign-contract/", {})["contract"]["signed"]
+        == "2027-01-15"
+    )
+    receipt = {
+        "product": Product.objects.get(code="ГП1").pk,
+        "warehouse": Warehouse.objects.get().pk,
+        "quantity": 1,
+    }
+    for day in ("2027-01-14", "2027-01-16"):
+        api(WAREHOUSE_CLERK, "production-receipts/", dict(receipt, date=day), 400)
+    assert StockBalance.objects.get(product__code="ГП1").quantity == 5
+
+
+def test_old_payment_draft_requires_matching_statement_date(monkeypatch):
+    """Проверить даты при проведении черновика, сохранённого до обновления."""
+    url = create_order()
+    api(SALES_MANAGER, url + "reserve/", {})
+    payment = create_payment_draft(url)
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2027, 1, 13))
+    Payment.objects.update(date="2027-01-13")
+    api(ACCOUNTANT, payment, {}, 400)
+    assert not api(ACCOUNTANT, "accounting/entries/")
+    assert api(ACCOUNTANT, url)["stage"] == "reserved"

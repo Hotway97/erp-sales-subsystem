@@ -2,20 +2,23 @@
 
 import os
 import subprocess
+from datetime import date
 from time import sleep
 from urllib.request import urlopen
 
 import pytest
 from demo import ROOT, scenario
 from django.core.management import call_command
+from django.utils import timezone
 from playwright.sync_api import sync_playwright
 
 
 @pytest.mark.django_db(transaction=True)
-def test_browser_demo(live_server, monkeypatch):
+def test_browser_demo(live_server, monkeypatch, tmp_path):
     """Проверить все роли в Chrome, направляя Vite на временный сервер Django."""
     import demo
 
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 12, 17))
     call_command("seed_initial_balances")
     call_command("seed_demo_users")
     monkeypatch.setattr(demo, "URL", "http://127.0.0.1:5191/")
@@ -53,7 +56,8 @@ def test_browser_demo(live_server, monkeypatch):
                 scenario(
                     browser.new_page(
                         viewport={"width": 1440, "height": 920}, locale="ru-RU"
-                    )
+                    ),
+                    screenshots=tmp_path if os.getenv("ERP_TEMP_SCREENSHOTS") else None,
                 )
             finally:
                 browser.close()

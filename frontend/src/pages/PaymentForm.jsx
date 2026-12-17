@@ -4,16 +4,22 @@ import { useData, money, date } from "../store/data";
 import { Loading } from "../components/ui";
 
 /** Отдельная регистрация выписки, сохранение черновика и проведение оплаты. */
-export function PaymentForm({ order, run, version, day }) {
+export function PaymentForm({ order, run, version, calendar }) {
   const state = useData(["bank-statements/"], version);
+  const [statementDate, setStatementDate] = useState(calendar.working);
   const [statementNumber, setStatementNumber] = useState("");
   const [selectedStatementId, setSelectedStatementId] = useState("");
   if (!state.data) return <Loading state={state} />;
   const [statements] = state.data;
   const kind = order.stage === "reserved" ? "advance" : "final";
   const draft = order.payments.find((payment) => payment.kind === kind);
-  const invalidDate = !day || day < order.last_date;
+  const earliest =
+    order.last_date > calendar.opening ? order.last_date : calendar.opening;
+  const eligible = statements.filter(
+    (s) => s.date >= earliest && s.date <= calendar.working,
+  );
   const statementId = selectedStatementId || draft?.statement_id;
+  const day = eligible.find((s) => s.id === Number(statementId))?.date;
   const draftChanged =
     draft && (Number(statementId) !== draft.statement_id || draft.date !== day);
 
@@ -24,7 +30,10 @@ export function PaymentForm({ order, run, version, day }) {
       statement: statementId,
       kind,
       date: day,
-      amount: order.contract.advance,
+      amount:
+        kind === "advance"
+          ? order.contract.advance
+          : order.amount - order.contract.advance,
     });
   }
 
@@ -32,7 +41,7 @@ export function PaymentForm({ order, run, version, day }) {
   async function register() {
     const newStatement = await api("bank-statements/", {
       number: statementNumber,
-      date: day,
+      date: statementDate,
     });
     setSelectedStatementId(newStatement.id);
     setStatementNumber("");
@@ -41,9 +50,23 @@ export function PaymentForm({ order, run, version, day }) {
     <section>
       <h2>
         {kind === "advance" ? "Аванс" : "Окончательный платёж"} ·{" "}
-        {money(order.contract.advance)}
+        {money(
+          kind === "advance"
+            ? order.contract.advance
+            : order.amount - order.contract.advance,
+        )}
       </h2>
       <div className="fields">
+        <label>
+          Дата выписки
+          <input
+            type="date"
+            min={earliest}
+            max={calendar.working}
+            value={statementDate}
+            onChange={(event) => setStatementDate(event.target.value)}
+          />
+        </label>
         <label>
           Номер выписки
           <input
@@ -53,7 +76,12 @@ export function PaymentForm({ order, run, version, day }) {
         </label>
         <button
           className="secondary"
-          disabled={!statementNumber || invalidDate}
+          disabled={
+            !statementNumber.trim() ||
+            !statementDate ||
+            statementDate < earliest ||
+            statementDate > calendar.working
+          }
           onClick={() => run(register)}
         >
           Добавить выписку
@@ -67,22 +95,19 @@ export function PaymentForm({ order, run, version, day }) {
             onChange={(event) => setSelectedStatementId(event.target.value)}
           >
             <option value="">Выберите выписку</option>
-            {statements.map((statement) => (
+            {eligible.map((statement) => (
               <option key={statement.id} value={statement.id}>
                 {statement.number} · {date(statement.date)}
               </option>
             ))}
           </select>
         </label>
-        <button
-          disabled={!statementId || invalidDate}
-          onClick={() => run(savePayment)}
-        >
+        <button disabled={!day} onClick={() => run(savePayment)}>
           {draft ? "Обновить платёж" : "Сохранить платёж"}
         </button>
         {draft && (
           <button
-            disabled={draftChanged || invalidDate}
+            disabled={draftChanged || !day}
             onClick={() =>
               run(() => api("payments/" + draft.id + "/post/", {}))
             }

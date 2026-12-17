@@ -2,13 +2,16 @@
 
 from apps.accounting import services as accounting
 from apps.accounting.models import BankStatement, Payment
+from apps.accounting.reports import turnover
 from apps.accounts.access import ACCOUNTANT, DIRECTOR, WAREHOUSE_CLERK, require, role
+from apps.catalog.models import Account, Product
 from apps.sales import services as sales
 from apps.sales.models import OrderItem, SalesOrder, StockBalance
 from apps.warehouse import services as warehouse
-from apps.warehouse.models import Shipment
+from apps.warehouse.models import ProductionReceipt, Shipment
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -19,9 +22,23 @@ from .serializers import (
     OrderDraft,
     OrderOperationInput,
     PaymentInput,
+    ReceiptInput,
     StatementInput,
     validate_request,
+    working_date,
 )
+
+
+@api_view(["GET"])
+def calendar(request):
+    """Единые для всех кабинетов границы учёта и день проведения."""
+    return Response(
+        {
+            "today": timezone.localdate(),
+            "working": working_date(),
+            "opening": sales.OPENING_DATE,
+        }
+    )
 
 
 @api_view(["GET"])
@@ -78,16 +95,34 @@ def orders(request, pk=None):
         raise serializers.ValidationError("Проверьте адрес заказа")
     data = validate_request(OrderDraft, request)
     items = data.pop("items")
+    data["amount"] = sum(item["quantity"] * item["unit_price"] for item in items)
+    if data["amount"] < 2 or data["amount"] > 9223372036854775807:
+        raise serializers.ValidationError("Недопустимая сумма заказа")
     if pk is not None:
         order = get_object_or_404(SalesOrder.objects.select_for_update(), pk=pk)
         sales.require_condition(order.stage == "draft")
+    else:
+        order = None
+    registered = order.date if order else timezone.localdate()
+    if data.pop("date", registered) != registered:
+        raise serializers.ValidationError(
+            "Дата регистрации заказа устанавливается автоматически"
+        )
+    pickup = data.get("planned_pickup")
+    if (
+        pickup
+        and pickup != getattr(order, "planned_pickup", None)
+        and pickup < max(registered, working_date())
+    ):
+        raise serializers.ValidationError("Выберите самовывоз не раньше рабочего дня")
+    if order:
         order.items.all().delete()
         for key, value in data.items():
             setattr(order, key, value)
         sales.set_order_stage(order, "draft", order.date)
     else:
         order = SalesOrder.objects.create(
-            **data, author=request.user, last_date=data["date"]
+            **data, author=request.user, date=registered, last_date=registered
         )
     OrderItem.objects.bulk_create([OrderItem(order=order, **line) for line in items])
     return Response(order_card(order, user_role), status=200 if pk is not None else 201)
@@ -113,6 +148,13 @@ def command(request, pk, action):
     day = validate_request(OperationDate, request)["date"]
     order = sales.lock_order(pk, day)
     operation(order, day, request.user)
+    if action == "reserve":
+        later = ProductionReceipt.objects.filter(
+            warehouse=order.warehouse,
+            product_id__in=order.items.values("product_id"),
+            date__gt=day,
+        ).exists()
+        sales.require_condition(not later, "Дата резерва раньше поступления продукции")
     return Response(order_card(SalesOrder.objects.get(pk=pk), role(request.user)))
 
 
@@ -182,7 +224,8 @@ def payments(request, pk=None):
         order = get_object_or_404(SalesOrder.objects.select_for_update(), pk=order_id)
         payment = Payment.objects.get(pk=pk)
         sales.require_condition(
-            payment.date >= order.last_date, "Обновите дату черновика"
+            max(order.last_date, sales.OPENING_DATE) <= payment.date <= working_date(),
+            "Обновите дату черновика платежа",
         )
         accounting.post_payment(order, payment, request.user)
     else:
@@ -191,3 +234,59 @@ def payments(request, pk=None):
         order = sales.lock_order(data.pop("order"), day)
         payment = accounting.save_payment(order, day, request.user, **data)
     return Response(payment_data(payment))
+
+
+@api_view(["GET", "POST"])
+@transaction.atomic
+def receipts(request):
+    """Показать и провести поступление продукции из производства."""
+    require(request.user, "stock")
+    if request.method == "GET":
+        rows = ProductionReceipt.objects.select_related(
+            "product", "warehouse", "author"
+        ).order_by("-id")
+        return Response(
+            [
+                {
+                    "id": r.pk,
+                    "date": r.date,
+                    "product": r.product.code,
+                    "warehouse": r.warehouse.name,
+                    "quantity": r.quantity,
+                    "cost": r.cost
+                    if role(request.user) in (ACCOUNTANT, DIRECTOR)
+                    else None,
+                    "author": r.author.username,
+                }
+                for r in rows
+            ]
+        )
+    require(request.user, "ship")
+    data = validate_request(ReceiptInput, request)
+
+    Account.objects.select_for_update().get(code="20")
+
+    Product.objects.select_for_update().get(pk=data["product"].pk)
+    stock = (
+        StockBalance.objects.select_for_update()
+        .filter(product=data["product"], warehouse=data["warehouse"])
+        .first()
+    )
+    if "cost" not in data:
+        sales.require_condition(
+            stock is not None, "Для новой позиции укажите себестоимость"
+        )
+        data["cost"] = stock.cost
+    sales.require_condition(
+        not ProductionReceipt.objects.filter(date__gt=data["date"]).exists(),
+        "Дата раньше уже проведённого поступления",
+    )
+    rows = turnover(sales.OPENING_DATE, data["date"])
+    production = next(row for row in rows if row["code"] == "20")
+    available = production["closing_dt"] - production["closing_kt"]
+    sales.require_condition(
+        data["quantity"] * data["cost"] <= available,
+        "Недостаточно затрат на счёте 20 для поступления",
+    )
+    receipt = warehouse.receive_production(user=request.user, **data)
+    return Response({"id": receipt.pk}, status=201)

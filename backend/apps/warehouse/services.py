@@ -85,3 +85,56 @@ def post_shipment(order, day, user):
     shipment.posted_by = user
     shipment.save()
     set_order_stage(order, "shipped", day)
+
+
+def receive_production(product, warehouse, date, quantity, cost, user):
+    """Провести поступление по неизменной себестоимости существующего остатка."""
+    from apps.catalog.models import Product
+    from apps.sales.models import StockBalance
+
+    from .models import ProductionReceipt
+
+    Product.objects.select_for_update().get(pk=product.pk)
+    stock = (
+        StockBalance.objects.select_for_update()
+        .filter(product=product, warehouse=warehouse)
+        .first()
+    )
+    if stock:
+        require_condition(
+            stock.cost == cost,
+            "Себестоимость должна совпадать с учётной стоимостью товара на складе",
+        )
+        require_condition(
+            stock.quantity + quantity <= 2147483647, "Превышено допустимое количество"
+        )
+    latest_movement = (
+        StockMovement.objects.filter(stock__product=product, stock__warehouse=warehouse)
+        .order_by("-date")
+        .first()
+    )
+    latest_receipt = (
+        ProductionReceipt.objects.filter(product=product, warehouse=warehouse)
+        .order_by("-date")
+        .first()
+    )
+    for previous in (latest_movement, latest_receipt):
+        require_condition(
+            not previous or date >= previous.date,
+            "Дата поступления раньше складского движения",
+        )
+    if stock:
+        stock.quantity += quantity
+        stock.save(update_fields=["quantity"])
+    else:
+        StockBalance.objects.create(
+            product=product, warehouse=warehouse, quantity=quantity, cost=cost
+        )
+    return ProductionReceipt.objects.create(
+        product=product,
+        warehouse=warehouse,
+        date=date,
+        quantity=quantity,
+        cost=cost,
+        author=user,
+    )

@@ -47,6 +47,16 @@ def role(user):
     return names[0]
 
 
+def display_role(user):
+    """Вернуть текущую роль для отображения без проверки доступа."""
+    if user is None:
+        return None
+    names = list(
+        user.groups.filter(name__in=ROLE_PERMISSIONS).values_list("name", flat=True)
+    )
+    return names[0] if len(names) == 1 else None
+
+
 def require(user, code):
     """Проверить право роли и фактическое разрешение Django."""
     if code not in ROLE_PERMISSIONS[role(user)] or not user.has_perm(

@@ -103,12 +103,68 @@ function Editor({ page, edit, run, close }) {
     </form>
   );
 }
+/** Провести поступление готовой продукции из производства. */
+function ReceiptForm({ products, warehouses, run, day }) {
+  function save(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
+    values.date = day;
+    if (!values.cost) delete values.cost;
+    run(async () => {
+      await api("production-receipts/", values);
+      form.reset();
+    });
+  }
+  return (
+    <form className="fields" onSubmit={save}>
+      <label>
+        Продукция
+        <select name="product" required>
+          {products.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.code} · {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Склад
+        <select name="warehouse" required>
+          {warehouses.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Количество
+        <input name="quantity" type="number" min="1" required />
+      </label>
+      <label>
+        Себестоимость единицы, ₽
+        <input name="cost" type="number" min="1" />
+      </label>
+      <button>Провести поступление</button>
+      <p>
+        Поступление из производства: Дт 43 Кт 20. Для существующего остатка
+        себестоимость можно не указывать; для новой позиции она обязательна.
+      </p>
+    </form>
+  );
+}
 /** Показать справочники, банковские документы и остатки в рамках прав кабинета. */
-export function Directory({ page, user, run, version }) {
+export function Directory({ page, user, run, version, calendar }) {
   const [edit, setEdit] = useState(null);
   const paths = {
     payments: ["payments/", "bank-statements/"],
-    stock: ["stock-balances/"],
+    stock: [
+      "stock-balances/",
+      "production-receipts/",
+      "products/",
+      "warehouses/",
+    ],
   };
   const state = useData(paths[page] || [page + "/"], version);
   if (!state.data) return <Loading state={state} />;
@@ -117,6 +173,14 @@ export function Directory({ page, user, run, version }) {
     const finance = user.rights.includes("reports");
     return (
       <section>
+        {user.rights.includes("ship") && (
+          <ReceiptForm
+            day={calendar.working}
+            products={state.data[2]}
+            warehouses={state.data[3]}
+            run={run}
+          />
+        )}
         <Table
           cols={[
             "Код",
@@ -133,6 +197,17 @@ export function Directory({ page, user, run, version }) {
             record.reserved,
             <b>{record.available}</b>,
             ...(finance ? [money(record.cost)] : []),
+          ])}
+        />
+        <h2>Поступления из производства</h2>
+        <Table
+          cols={["№", "Дата", "Продукция", "Склад", "Количество"]}
+          rows={statements.map((receipt) => [
+            receipt.id,
+            date(receipt.date),
+            receipt.product,
+            receipt.warehouse,
+            receipt.quantity,
           ])}
         />
       </section>

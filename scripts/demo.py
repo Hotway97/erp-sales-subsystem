@@ -15,8 +15,9 @@ WAREHOUSE_CLERK = "warehouse_clerk"
 ACCOUNTANT = "accountant"
 
 
-def scenario(page):
+def scenario(page, screenshots=None):
     """Провести вариант в браузере и сохранить контрольные снимки."""
+    screenshots = screenshots or ROOT / "diagrams" / "screenshots"
     page.set_default_timeout(7000)
     page.on("pageerror", lambda error: print("Browser error", error))
     page.goto(URL)
@@ -32,9 +33,7 @@ def scenario(page):
     def shot(name):
         """Сохранить полную страницу кабинета после обновления разметки."""
         page.evaluate("window.scrollTo(0,0)")
-        page.screenshot(
-            path=ROOT / "diagrams" / "screenshots" / (name + ".png"), full_page=True
-        )
+        page.screenshot(path=screenshots / (name + ".png"), full_page=True)
 
     def login(role):
         """Переключиться между рабочими ролями с отзывом токена."""
@@ -63,13 +62,17 @@ def scenario(page):
     login(SALES_MANAGER)
     wait("Заказы продаж · 0")
     click("Новый заказ")
+    # В книге дана только сумма договора. Цены для демонстрации выбраны условно.
+    page.get_by_label("Цена ГП1").fill("1000000")
+    page.get_by_label("Цена ГП2").fill("800000")
+    pickup = page.get_by_label("План самовывоза")
+    expect(pickup).to_be_visible()
+    pickup.fill(pickup.get_attribute("min"))
     click("Сохранить заказ")
-    operation_date = page.get_by_label("Дата операции")
-    issue = page.get_by_role("button", name="Выпустить договор и счёт")
-    operation_date.fill("2027-01-11")
-    expect(issue).to_be_disabled()
-    operation_date.fill("2027-01-12")
-    issue.click()
+    wait("Сумма · 2 600 000 ₽")
+    expect(page.get_by_text("План самовывоза ·", exact=False)).to_be_visible()
+    expect(page.get_by_label("Дата операции")).to_have_count(0)
+    click("Выпустить договор и счёт")
     click("Зарезервировать")
     wait("Отметить подпись")
     shot("manager")

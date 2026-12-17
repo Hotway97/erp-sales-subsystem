@@ -7,6 +7,10 @@ export const roles = {
   director: "Директор",
   administrator: "Администратор",
 };
+/** Показать должность, сохраняя логин для пользователя без назначенной роли. */
+export function employee(role, username) {
+  return roles[role] || username;
+}
 export const stages = {
   draft: "Черновик",
   issued: "Документы выпущены",

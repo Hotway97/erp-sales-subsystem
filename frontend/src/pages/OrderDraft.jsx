@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { api } from "../api/client";
-import { useData } from "../store/data";
+import { useData, date } from "../store/data";
 import { Table, Loading } from "../components/ui";
 
 /** Сохранить состав заказа с количеством по каждой выбранной позиции. */
-export function OrderDraft({ order, run, version }) {
+export function OrderDraft({ order, run, version, calendar }) {
   const state = useData(
     ["customers/", "warehouses/", "stock-balances/"],
     version,
@@ -22,6 +22,7 @@ export function OrderDraft({ order, run, version }) {
       .map(({ product }) => ({
         product,
         quantity: Number(form.get("product-" + product)),
+        unit_price: Number(form.get("price-" + product)),
       }))
       .filter((item) => item.quantity);
     run(async () => {
@@ -31,7 +32,7 @@ export function OrderDraft({ order, run, version }) {
         {
           customer: form.get("customer"),
           warehouse: warehouseId,
-          date: form.get("date"),
+          planned_pickup: form.get("planned_pickup") || null,
           items,
         },
         order ? "PUT" : "POST",
@@ -68,17 +69,26 @@ export function OrderDraft({ order, run, version }) {
             </select>
           </label>
           <label>
-            Дата
+            План самовывоза
             <input
-              name="date"
+              name="planned_pickup"
               type="date"
-              required
-              defaultValue={order?.date || "2027-01-12"}
+              min={calendar.working}
+              defaultValue={order?.planned_pickup || ""}
             />
           </label>
         </div>
+        <p>
+          Дата регистрации · {date(order?.date || calendar.today)}. План
+          самовывоза можно оставить пустым.
+        </p>
         <Table
-          cols={["Продукция", "Доступно, шт.", "Заказано, шт."]}
+          cols={[
+            "Продукция",
+            "Доступно, шт.",
+            "Заказано, шт.",
+            "Цена за единицу, ₽",
+          ]}
           rows={rows.map((stockItem) => [
             stockItem.code,
             stockItem.available,
@@ -96,10 +106,22 @@ export function OrderDraft({ order, run, version }) {
                   : { ГП1: 1, ГП2: 2 }[stockItem.code] || 0
               }
             />,
+            <input
+              key={"price-" + stockItem.product}
+              aria-label={"Цена " + stockItem.code}
+              name={"price-" + stockItem.product}
+              type="number"
+              min="1"
+              placeholder="Цена, ₽"
+              defaultValue={
+                order?.items.find((item) => item.product === stockItem.product)
+                  ?.unit_price || ""
+              }
+            />,
           ])}
         />
         <div className="line">
-          <b>Сумма по варианту 1 · 2 600 000 ₽</b>
+          <b>Укажите цену для каждой выбранной позиции</b>
           <button>Сохранить заказ</button>
         </div>
       </form>

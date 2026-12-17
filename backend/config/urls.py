@@ -22,12 +22,14 @@ def health(request):
 
 routes = [
     path("health/", health),
+    path("calendar/", workflow.calendar),
     path("auth/login/", auth.login),
     path("auth/logout/", auth.logout),
     path("auth/me/", auth.me),
     path("users/", auth.users),
     path("users/<int:pk>/", auth.users),
     path("stock-balances/", workflow.stock),
+    path("production-receipts/", workflow.receipts),
     path("sales-orders/", workflow.orders),
     path("sales-orders/<int:pk>/", workflow.orders),
     path("sales-orders/<int:pk>/items/", workflow.orders),

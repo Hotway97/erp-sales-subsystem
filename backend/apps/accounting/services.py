@@ -1,5 +1,7 @@
 """Проведение оснований варианта 1 под общей блокировкой заказа."""
 
+from decimal import ROUND_HALF_UP, Decimal
+
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -38,7 +40,7 @@ def create_entry(order, day, step, amount, **source):
     )
 
 
-def validate_payment(order, kind, amount):
+def validate_payment(order, kind, amount, day, statement):
     """Сопоставить этап и сумму со счётом либо остатком по договору."""
     if kind == "advance":
         require_condition(order.stage == "reserved")
@@ -47,14 +49,15 @@ def validate_payment(order, kind, amount):
     else:
         require_condition(order.stage == "recognized")
         expected_amount = order.amount - order.contract.invoice.amount
+    if statement.date != day:
+        raise ValidationError("Дата платежа должна совпадать с датой выписки")
     if amount != expected_amount:
         raise ValidationError("Сумма расходится с условиями договора")
 
 
 def save_payment(order, day, user, statement, kind, amount):
     """Сохранить выписку в платеже без изменения оборотов."""
-    validate_payment(order, kind, amount)
-    require_condition(statement.date <= day, "Выписка датирована позже платежа")
+    validate_payment(order, kind, amount, day, statement)
     require_condition(
         not order.payments.filter(kind=kind, posted_at__isnull=False).exists()
     )
@@ -74,7 +77,9 @@ def save_payment(order, day, user, statement, kind, amount):
 def post_payment(order, payment, user):
     """Перепроверить черновик и отразить поступление на расчётный счёт."""
     require_condition(payment.order_id == order.pk and not payment.posted_at)
-    validate_payment(order, payment.kind, payment.amount)
+    validate_payment(
+        order, payment.kind, payment.amount, payment.date, payment.statement
+    )
     payment.posted_by = user
     payment.posted_at = timezone.now()
     payment.save()
@@ -110,7 +115,12 @@ def recognize_sale(order, day, user):
     check_shipment_documents(shipment)
     document = SalesRecognition.objects.create(shipment=shipment, date=day, author=user)
     cost = sum(item.quantity * item.cost for item in shipment.items.all())
-    for step, amount in [(2, order.contract.amount), (3, cost), (4, VARIANT_VAT)]:
+    vat = int(
+        (Decimal(order.contract.amount) * Decimal(22) / Decimal(122)).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    )
+    for step, amount in [(2, order.contract.amount), (3, cost), (4, vat)]:
         create_entry(order, day, step, amount, recognition=document)
     set_order_stage(order, "recognized", day)
 

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Table, Loading, Print } from "../components/ui";
-import { useData, date, money } from "../store/data";
+import { useData, date, money, employee } from "../store/data";
 const forms = {
   osv: "ОСВ",
   balance: "Бухгалтерский баланс",
@@ -37,14 +37,14 @@ function Journal({ rows }) {
     <Table
       cols={["№", "Дата", "Заказ", "Основание", "Дт", "Кт", "Сумма", "Автор"]}
       rows={rows.map((row) => [
-        row.step,
+        row.step ?? "—",
         date(row.date),
-        <a href={"#orders/" + row.order}>№ {row.order}</a>,
+        row.order ? <a href={"#orders/" + row.order}>№ {row.order}</a> : "—",
         row.source,
         row.debit,
         row.credit,
         money(row.amount),
-        row.author,
+        employee(row.author_role, row.author),
       ])}
     />
   );
@@ -117,7 +117,7 @@ function reportTitle(kind, filter, value) {
 }
 
 /** Выбрать период и запросить рассчитанные сервером показатели. */
-export function Reports({ page, id, version }) {
+export function Reports({ page, id, version, calendar }) {
   const ledger = page === "ledger";
   const [, , raw, from, to] = location.hash.split("/");
   const value = new URLSearchParams("code=" + raw).get("code");
@@ -157,6 +157,8 @@ export function Reports({ page, id, version }) {
               С
               <input
                 type="date"
+                min={calendar.opening}
+                max={end}
                 value={start}
                 onChange={(event) => setStart(event.target.value)}
               />
@@ -166,10 +168,23 @@ export function Reports({ page, id, version }) {
             {kind === "balance" ? "На дату" : "По"}
             <input
               type="date"
+              min={kind === "balance" ? calendar.opening : start}
               value={end}
               onChange={(event) => setEnd(event.target.value)}
             />
           </label>
+          {calendar.working > "2027-01-31" &&
+            !id?.match(/^(order|account)$/) && (
+              <button
+                className="secondary"
+                onClick={() => {
+                  setStart(calendar.working.slice(0, 7) + "-01");
+                  setEnd(calendar.working);
+                }}
+              >
+                Текущий месяц
+              </button>
+            )}
           <p>Суммы в рублях</p>
         </div>
         {rows ? (

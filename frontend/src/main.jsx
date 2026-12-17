@@ -17,7 +17,8 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { api } from "./api/client";
-import { roles } from "./store/data";
+import { Loading } from "./components/ui";
+import { roles, date, useData } from "./store/data";
 import { Orders } from "./pages/Orders";
 import { Directory } from "./pages/Directory";
 import { Reports } from "./pages/Reports";
@@ -106,6 +107,9 @@ function Cabinet({ user, run, version, refresh }) {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
+  const calendarState = useData(["calendar/"], version);
+  if (!calendarState.data) return <Loading state={calendarState} />;
+  const [calendar] = calendarState.data;
   const [page, id] = route.split("/");
   const key = page || starts[user.role] || "orders";
   const allowed = menu[key] && user.rights.includes(key);
@@ -150,6 +154,14 @@ function Cabinet({ user, run, version, refresh }) {
           <div>
             <small>ПРОДАЖИ &nbsp; / &nbsp; САМОВЫВОЗ</small>
             <h1>{allowed ? pageTitle : "Доступ запрещён"}</h1>
+            {user.rights.includes("orders") && (
+              <span>
+                {calendar.working > calendar.today
+                  ? "Учебная дата операций"
+                  : "Рабочая дата"}{" "}
+                · {date(calendar.working)}
+              </span>
+            )}
           </div>
           <button className="secondary" onClick={refresh}>
             <RefreshCw size={16} />
@@ -159,6 +171,7 @@ function Cabinet({ user, run, version, refresh }) {
         {allowed ? (
           <Page
             key={route}
+            calendar={calendar}
             page={key}
             id={id}
             user={user}

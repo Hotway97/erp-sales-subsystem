@@ -42,3 +42,24 @@ class StockMovement(models.Model):
     date = models.DateField()
     quantity = models.PositiveIntegerField()
     cost = models.PositiveBigIntegerField()
+
+
+class ProductionReceipt(models.Model):
+    """Проведённое поступление готовой продукции из производства."""
+
+    product = models.ForeignKey("catalog.Product", models.PROTECT)
+    warehouse = models.ForeignKey("catalog.Warehouse", models.PROTECT)
+    date = models.DateField()
+    quantity = models.PositiveIntegerField()
+    cost = models.PositiveBigIntegerField()
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0), name="receipt_positive_qty"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cost__gt=0), name="receipt_positive_cost"
+            ),
+        ]

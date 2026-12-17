@@ -8,9 +8,10 @@ from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from apps.accounts.access import require
+from apps.accounts.access import display_role, require
 from apps.catalog.models import Account
 from apps.sales.services import OPENING_DATE
+from apps.warehouse.models import ProductionReceipt
 
 from .models import AccountingEntry, OpeningBalance
 
@@ -47,6 +48,14 @@ def turnover(start, end):
         else:
             debit[debit_code] += amount
             credit[credit_code] += amount
+    for receipt in ProductionReceipt.objects.filter(date__lte=end):
+        amount = receipt.quantity * receipt.cost
+        if receipt.date < start:
+            opening["43"] += amount
+            opening["20"] -= amount
+        else:
+            debit["43"] += amount
+            credit["20"] += amount
     rows = []
     for code, name in Account.objects.order_by("id").values_list("code", "name"):
         initial = opening[code]
@@ -159,9 +168,28 @@ def journal(start, end, account=None, order=None):
                 "amount": entry.amount,
                 "source": source,
                 "author": author.username,
+                "author_role": display_role(author),
             }
         )
-    return result
+    if order is None and (not account or account in ("20", "43")):
+        receipts = ProductionReceipt.objects.filter(
+            date__range=(start, end)
+        ).select_related("author")
+        result.extend(
+            {
+                "order": None,
+                "step": None,
+                "date": receipt.date,
+                "debit": "43",
+                "credit": "20",
+                "amount": receipt.quantity * receipt.cost,
+                "source": f"Поступление продукции № {receipt.pk}",
+                "author": receipt.author.username,
+                "author_role": display_role(receipt.author),
+            }
+            for receipt in receipts
+        )
+    return sorted(result, key=lambda row: row["date"])
 
 
 @api_view(["GET"])

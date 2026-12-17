@@ -22,8 +22,20 @@ export function PrintDocument({ order, document, close }) {
         Получатель — {order.customer}. Самовывоз · {order.warehouse}.
       </p>
       <Table
-        cols={["Продукция", "Количество, шт."]}
-        rows={order.items.map((item) => [item.code, item.quantity])}
+        cols={[
+          "Продукция",
+          "Количество, шт.",
+          ...(order.items.some((item) => item.unit_price != null)
+            ? ["Цена за единицу"]
+            : []),
+        ]}
+        rows={order.items.map((item) => [
+          item.code,
+          item.quantity,
+          ...(order.items.some((line) => line.unit_price != null)
+            ? [item.unit_price != null ? money(item.unit_price) : "—"]
+            : []),
+        ])}
       />
       {document.amount && <h2>Сумма · {money(document.amount)}</h2>}
       {document.kind === "Договор" && (

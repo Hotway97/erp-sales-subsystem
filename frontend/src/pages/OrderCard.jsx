@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { money, date, stages } from "../store/data";
+import { money, date, stages, employee } from "../store/data";
 import { Table } from "../components/ui";
 import { PrintDocument } from "../components/PrintDocument";
 import { PaymentForm } from "./PaymentForm";
@@ -7,9 +7,10 @@ import { OrderActions } from "./OrderActions";
 
 /** Карточка сделки с доступными текущему отделу документами и переходами. */
 export function OrderCard(props) {
-  const { order, user, run } = props;
-  const [day, setDay] = useState(order.last_date),
-    [printDocument, setPrintDocument] = useState(null);
+  const { order, user, run, calendar } = props;
+  const [printDocument, setPrintDocument] = useState(null);
+  const ledgerStart =
+    order.date < calendar.opening ? calendar.opening : order.date;
   if (printDocument)
     return (
       <PrintDocument
@@ -47,15 +48,28 @@ export function OrderCard(props) {
           <span className="badge">{stages[stage]}</span>
         </div>
         <p>
-          {date(order.date)} · {order.warehouse} · Самовывоз{" "}
-          {order.author && " · " + order.author}
+          Зарегистрирован {date(order.date)} · {order.warehouse} · Самовывоз{" "}
+          {order.author && " · " + employee(order.author_role, order.author)}
         </p>
+        {order.planned_pickup && (
+          <p>План самовывоза · {date(order.planned_pickup)}</p>
+        )}
         <Table
-          cols={["Продукция", "Количество, шт.", "Дефицит, шт."]}
+          cols={[
+            "Продукция",
+            "Количество, шт.",
+            "Дефицит, шт.",
+            ...(order.items.some((item) => item.unit_price != null)
+              ? ["Цена за единицу"]
+              : []),
+          ]}
           rows={order.items.map((item) => [
             item.code,
             item.quantity,
             order.missing?.[item.code] || "—",
+            ...(order.items.some((line) => line.unit_price != null)
+              ? [item.unit_price != null ? money(item.unit_price) : "—"]
+              : []),
           ])}
         />
         <div className="line">
@@ -68,22 +82,24 @@ export function OrderCard(props) {
               ? "Подписано · " +
                 date(contract.signed) +
                 " · " +
-                contract.signed_by
+                employee(contract.signed_by_role, contract.signed_by)
               : "Ожидается подписанный договор"}
           </p>
         )}
         {order.approval && (
           <p>
-            Отгрузку разрешил {order.approval.author} ·{" "}
+            Отгрузку разрешил{" "}
+            {employee(order.approval.author_role, order.approval.author)} ·{" "}
             {date(order.approval.date)}
           </p>
         )}
         {shipment && (
           <p>
-            Комплектация · {shipment.author} · {date(shipment.date)}{" "}
+            Комплектация · {employee(shipment.author_role, shipment.author)} ·{" "}
+            {date(shipment.date)}{" "}
             {shipment.posted &&
               " / Отгрузка · " +
-                shipment.posted_by +
+                employee(shipment.posted_by_role, shipment.posted_by) +
                 " · " +
                 date(shipment.posted)}
           </p>
@@ -118,13 +134,15 @@ export function OrderCard(props) {
               payment.statement,
               date(payment.date),
               money(payment.amount),
-              payment.posted_by || "Черновик",
+              payment.posted_by
+                ? employee(payment.posted_by_role, payment.posted_by)
+                : "Черновик",
             ])}
           />
         )}
         {order.payments && (
           <a
-            href={`#ledger/order/${order.id}/${order.date}/${order.last_date}`}
+            href={`#ledger/order/${order.id}/${ledgerStart}/${order.last_date < ledgerStart ? ledgerStart : order.last_date}`}
           >
             Проводки заказа →
           </a>
@@ -134,12 +152,11 @@ export function OrderCard(props) {
         order={order}
         user={user}
         run={run}
-        day={day}
-        setDay={setDay}
+        day={calendar.working}
       />
       {user.rights.includes("post") &&
         ["reserved", "recognized"].includes(stage) && (
-          <PaymentForm key={stage} {...props} day={day} />
+          <PaymentForm key={stage} {...props} />
         )}
     </>
   );
