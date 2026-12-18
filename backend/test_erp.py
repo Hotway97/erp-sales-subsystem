@@ -518,12 +518,12 @@ def test_order_prices_are_required_and_determine_amount():
 
 
 def test_registration_before_opening_and_pickup_plan(monkeypatch):
-    """Декабрьская заявка не меняет сальдо и не проводит будущую отгрузку."""
+    """Заявка до начала учёта не меняет сальдо и не проводит будущую отгрузку."""
     monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 12, 17))
     assert api(SALES_MANAGER, "calendar/") == {
         "today": "2026-12-17",
-        "opening": "2027-01-01",
-        "working": "2027-01-01",
+        "opening": "2026-12-18",
+        "working": "2026-12-18",
     }
     product = Product.objects.get(code="ГП1")
     payload = {
@@ -541,16 +541,16 @@ def test_registration_before_opening_and_pickup_plan(monkeypatch):
     url = f"sales-orders/{order['id']}/"
     monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 12, 18))
     assert api(SALES_MANAGER, url, payload, method="put")["date"] == "2026-12-17"
-    for day in ("2026-12-18", "2027-02-10"):
+    for day in ("2026-12-17", "2027-02-10"):
         api(SALES_MANAGER, url + "issue-documents/", {"date": day}, 400)
     assert (
         api(SALES_MANAGER, url + "issue-documents/", {})["contract"]["date"]
-        == "2027-01-01"
+        == "2026-12-18"
     )
     assert not api(ACCOUNTANT, "accounting/entries/")
     assert not StockMovement.objects.exists()
     assert set(OpeningBalance.objects.values_list("date", flat=True)) == {
-        date(2027, 1, 1)
+        date(2026, 12, 18)
     }
     api(ACCOUNTANT, "reports/osv/?start=2026-12-17&end=2026-12-31", status=400)
     assert api(ACCOUNTANT, "reports/balance/?end=2027-01-31")["1600"] == 141244880
@@ -561,7 +561,8 @@ def test_bank_date_and_working_day(monkeypatch):
     url = create_order()
     api(SALES_MANAGER, url + "reserve/", {})
     monkeypatch.setattr(timezone, "localdate", lambda: date(2027, 1, 15))
-    api(ACCOUNTANT, "bank-statements/", {"number": "БВ", "date": "2027-01-16"}, 400)
+    api(ACCOUNTANT, "bank-statements/", {"number": "БВ", "date": "2026-12-17"}, 400)
+    api(ACCOUNTANT, "bank-statements/", {"number": "БВ", "date": "2027-01-16"}, 201)
     payment = create_payment_draft(url, day="2027-01-13")
     api(ACCOUNTANT, payment, {})
     assert api(DIRECTOR, "accounting/entries/")[0]["date"] == "2027-01-13"
@@ -577,6 +578,16 @@ def test_bank_date_and_working_day(monkeypatch):
     for day in ("2027-01-14", "2027-01-16"):
         api(WAREHOUSE_CLERK, "production-receipts/", dict(receipt, date=day), 400)
     assert StockBalance.objects.get(product__code="ГП1").quantity == 5
+
+
+def test_future_payment_date_advances_working_day():
+    """Выписка и платёж могут быть датированы позже текущего рабочего дня."""
+    url = create_order()
+    api(SALES_MANAGER, url + "reserve/", {})
+    payment = create_payment_draft(url, day="2027-01-20")
+    api(ACCOUNTANT, payment, {})
+    assert api(DIRECTOR, "accounting/entries/")[0]["date"] == "2027-01-20"
+    assert api(ACCOUNTANT, "calendar/")["working"] == "2027-01-20"
 
 
 def test_old_payment_draft_requires_matching_statement_date(monkeypatch):

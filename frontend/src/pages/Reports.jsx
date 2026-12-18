@@ -121,8 +121,8 @@ export function Reports({ page, id, version, calendar }) {
   const ledger = page === "ledger";
   const [, , raw, from, to] = location.hash.split("/");
   const value = new URLSearchParams("code=" + raw).get("code");
-  const [start, setStart] = useState(from || "2027-01-01"),
-    [end, setEnd] = useState(to || "2027-01-31");
+  const [start, setStart] = useState(from || calendar.opening),
+    [end, setEnd] = useState(to || calendar.working);
   const reportKind = Object.hasOwn(forms, id) ? id : "osv";
   const kind = ledger ? "entries" : reportKind;
   const parameters = new URLSearchParams({ end });
@@ -173,7 +173,7 @@ export function Reports({ page, id, version, calendar }) {
               onChange={(event) => setEnd(event.target.value)}
             />
           </label>
-          {calendar.working > "2027-01-31" &&
+          {calendar.working.slice(0, 7) > calendar.opening.slice(0, 7) &&
             !id?.match(/^(order|account)$/) && (
               <button
                 className="secondary"

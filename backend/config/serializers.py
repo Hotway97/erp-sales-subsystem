@@ -39,8 +39,8 @@ class BankDate(serializers.Serializer):
 
     def validate_date(self, value):
         """Проверить дату банковского документа до создания проводок."""
-        if not OPENING_DATE <= value <= working_date():
-            raise serializers.ValidationError("Дата вне доступного периода выписок")
+        if value < OPENING_DATE:
+            raise serializers.ValidationError("Дата выписки раньше начала учёта")
         return value
 
 

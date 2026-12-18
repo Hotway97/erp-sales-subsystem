@@ -39,7 +39,13 @@ function accountingActions(order, command) {
     case "reserved":
       return <p>Для отгрузки требуется аванс.</p>;
     case "advanced":
-      if (!order.contract.signed) return <p>Требуется подпись покупателя.</p>;
+      if (!order.contract.signed)
+        return (
+          <p>
+            Подпись не отмечена: менеджер должен нажать «Отметить подпись» в
+            карточке заказа.
+          </p>
+        );
       return command("Разрешить отгрузку", "approve-shipment");
     case "shipped":
       return command("Учесть продажу", "recognize");

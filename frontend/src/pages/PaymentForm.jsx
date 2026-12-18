@@ -15,9 +15,7 @@ export function PaymentForm({ order, run, version, calendar }) {
   const draft = order.payments.find((payment) => payment.kind === kind);
   const earliest =
     order.last_date > calendar.opening ? order.last_date : calendar.opening;
-  const eligible = statements.filter(
-    (s) => s.date >= earliest && s.date <= calendar.working,
-  );
+  const eligible = statements.filter((s) => s.date >= earliest);
   const statementId = selectedStatementId || draft?.statement_id;
   const day = eligible.find((s) => s.id === Number(statementId))?.date;
   const draftChanged =
@@ -62,7 +60,6 @@ export function PaymentForm({ order, run, version, calendar }) {
           <input
             type="date"
             min={earliest}
-            max={calendar.working}
             value={statementDate}
             onChange={(event) => setStatementDate(event.target.value)}
           />
@@ -77,10 +74,7 @@ export function PaymentForm({ order, run, version, calendar }) {
         <button
           className="secondary"
           disabled={
-            !statementNumber.trim() ||
-            !statementDate ||
-            statementDate < earliest ||
-            statementDate > calendar.working
+            !statementNumber.trim() || !statementDate || statementDate < earliest
           }
           onClick={() => run(register)}
         >

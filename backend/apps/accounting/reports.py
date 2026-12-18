@@ -1,7 +1,6 @@
 """Журнал, оборотно-сальдовая ведомость и формы варианта 1."""
 
 from collections import defaultdict
-from datetime import date
 
 from django.db.models import Q
 from rest_framework import serializers
@@ -16,9 +15,16 @@ from apps.warehouse.models import ProductionReceipt
 from .models import AccountingEntry, OpeningBalance
 
 
+def default_end():
+    """Вернуть текущий рабочий день для периода отчёта по умолчанию."""
+    from config.serializers import working_date
+
+    return working_date()
+
+
 class Period(serializers.Serializer):
     start = serializers.DateField(default=OPENING_DATE)
-    end = serializers.DateField(default=date(2027, 1, 31))
+    end = serializers.DateField(default=default_end)
     account = serializers.CharField(required=False)
     order = serializers.IntegerField(required=False)
 

@@ -98,13 +98,13 @@ export function OrderDraft({ order, run, version, calendar }) {
               name={"product-" + stockItem.product}
               type="number"
               min="0"
-              defaultValue={
-                order
-                  ? order.items.find(
-                      (item) => item.product === stockItem.product,
-                    )?.quantity || 0
-                  : { ГП1: 1, ГП2: 2 }[stockItem.code] || 0
-              }
+                defaultValue={
+                  order
+                    ? order.items.find(
+                        (item) => item.product === stockItem.product,
+                      )?.quantity || ""
+                    : ""
+                }
             />,
             <input
               key={"price-" + stockItem.product}

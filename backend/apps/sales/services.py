@@ -9,7 +9,7 @@ from apps.catalog.models import Contract, Invoice
 
 from .models import Reservation, SalesOrder, ShipmentApproval, StockBalance
 
-OPENING_DATE = date(2027, 1, 1)
+OPENING_DATE = date(2026, 12, 18)
 
 
 class Conflict(APIException):

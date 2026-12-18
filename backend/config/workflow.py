@@ -224,7 +224,7 @@ def payments(request, pk=None):
         order = get_object_or_404(SalesOrder.objects.select_for_update(), pk=order_id)
         payment = Payment.objects.get(pk=pk)
         sales.require_condition(
-            max(order.last_date, sales.OPENING_DATE) <= payment.date <= working_date(),
+            max(order.last_date, sales.OPENING_DATE) <= payment.date,
             "Обновите дату черновика платежа",
         )
         accounting.post_payment(order, payment, request.user)

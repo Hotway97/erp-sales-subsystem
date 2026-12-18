@@ -155,12 +155,7 @@ function Cabinet({ user, run, version, refresh }) {
             <small>ПРОДАЖИ &nbsp; / &nbsp; САМОВЫВОЗ</small>
             <h1>{allowed ? pageTitle : "Доступ запрещён"}</h1>
             {user.rights.includes("orders") && (
-              <span>
-                {calendar.working > calendar.today
-                  ? "Учебная дата операций"
-                  : "Рабочая дата"}{" "}
-                · {date(calendar.working)}
-              </span>
+              <span>Дата операций · {date(calendar.working)}</span>
             )}
           </div>
           <button className="secondary" onClick={refresh}>

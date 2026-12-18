@@ -1,7 +1,5 @@
 """Полная учебная продажа на базе с загруженными справочниками и пользователями."""
 
-from datetime import date
-
 from apps.accounting import services as accounting
 from apps.accounting.models import BankStatement
 from apps.accounts.access import ACCOUNTANT, SALES_MANAGER, WAREHOUSE_CLERK
@@ -13,9 +11,8 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
+from django.utils import timezone
 from rest_framework.exceptions import APIException
-
-DAY = date(2027, 1, 12)
 
 
 def employee(name):
@@ -23,16 +20,17 @@ def employee(name):
     return User.objects.get(username=name, is_active=True, groups__name=name)
 
 
-def pay(order, accountant, number, kind):
+def pay(order, accountant, number, kind, day):
     """Сохранить выписку, затем провести платёж через сервис бухгалтерии."""
-    statement = BankStatement.objects.create(number=number, date=DAY)
+    statement = BankStatement.objects.create(number=number, date=day)
     amount = order.contract.invoice.amount
-    payment = accounting.save_payment(order, DAY, accountant, statement, kind, amount)
+    payment = accounting.save_payment(order, day, accountant, statement, kind, amount)
     accounting.post_payment(order, payment, accountant)
 
 
 def complete_sale():
     """Выполнить те же переходы, что и при работе через кабинеты."""
+    day = timezone.localdate()
     manager = employee(SALES_MANAGER)
     accountant = employee(ACCOUNTANT)
     clerk = employee(WAREHOUSE_CLERK)
@@ -40,24 +38,30 @@ def complete_sale():
         customer=Customer.objects.get(code="001"),
         warehouse=Warehouse.objects.get(code="ГП"),
         author=manager,
-        date=DAY,
-        last_date=DAY,
+        date=day,
+        last_date=day,
     )
-    for code, quantity in (("ГП1", 1), ("ГП2", 2)):
+    for code, quantity, unit_price in (
+        ("ГП1", 1, 1_000_000),
+        ("ГП2", 2, 800_000),
+    ):
         OrderItem.objects.create(
-            order=order, product=Product.objects.get(code=code), quantity=quantity
+            order=order,
+            product=Product.objects.get(code=code),
+            quantity=quantity,
+            unit_price=unit_price,
         )
-    sales.issue_documents(order, DAY, manager)
-    sales.reserve_stock(order, DAY, manager)
-    pay(order, accountant, "БВ-01", "advance")
-    sales.record_signature(order, DAY, manager)
-    accounting.authorize_shipment(order, DAY, accountant)
-    warehouse.prepare_shipment(order, DAY, clerk)
-    warehouse.issue_shipment_documents(order, DAY, clerk)
-    warehouse.post_shipment(order, DAY, clerk)
-    accounting.recognize_sale(order, DAY, accountant)
-    pay(order, accountant, "БВ-02", "final")
-    accounting.record_settlement(order, DAY, accountant)
+    sales.issue_documents(order, day, manager)
+    sales.reserve_stock(order, day, manager)
+    pay(order, accountant, "БВ-01", "advance", day)
+    sales.record_signature(order, day, manager)
+    accounting.authorize_shipment(order, day, accountant)
+    warehouse.prepare_shipment(order, day, clerk)
+    warehouse.issue_shipment_documents(order, day, clerk)
+    warehouse.post_shipment(order, day, clerk)
+    accounting.recognize_sale(order, day, accountant)
+    pay(order, accountant, "БВ-02", "final", day)
+    accounting.record_settlement(order, day, accountant)
     return order
 
 
@@ -88,6 +92,6 @@ class Command(BaseCommand):
             raise CommandError(f"Продажа отменена. {error.detail}") from error
         self.stdout.write(
             self.style.SUCCESS(
-                f"Заказ № {order.pk} завершён. Откройте отчёты за январь 2027 г."
+                f"Заказ № {order.pk} завершён. Откройте отчёты за {order.date:%d.%m.%Y}."
             )
         )
